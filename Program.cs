@@ -252,8 +252,8 @@ namespace ZeroCable
 
                         downloadOperation.BytesReceivedChanged += (s3, e3) => {
                             if (downloadOperation.TotalBytesToReceive > 0) {
-                                // ✅ Correction de l'erreur de compilation ici
-                                double percentage = ((double)downloadOperation.BytesReceived / downloadOperation.TotalBytesToReceive) * 100.0;
+                                // ✅ Calcul blindé avec decimal
+                                decimal percentage = ((decimal)downloadOperation.BytesReceived / (decimal)downloadOperation.TotalBytesToReceive) * 100m;
                                 int progress = (int)percentage;
                                 
                                 _form.BeginInvoke(new Action(() => {
