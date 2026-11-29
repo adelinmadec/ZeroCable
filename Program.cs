@@ -28,6 +28,11 @@ namespace ZeroCable
         // Dossier de téléchargement
         static string _downloadFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "ZeroCable");
 
+        // Variables pour le bouton flottant déplaçable
+        static Button _floatBtn;
+        static bool _isDragging = false;
+        static Point _dragStartPoint = new Point(0, 0);
+
         [STAThread]
         static void Main()
         {
@@ -46,94 +51,67 @@ namespace ZeroCable
                 Height = 600,
                 StartPosition = FormStartPosition.CenterScreen,
                 BackColor = Color.FromArgb(18, 24, 38),
-                WindowState = FormWindowState.Maximized,
-                FormBorderStyle = FormBorderStyle.None // On enlève la bordure Windows
+                WindowState = FormWindowState.Maximized 
             };
 
             // ==========================================
-            // BARRE DE TITRE PERSONNALISÉE
+            // BOUTON FLOTTANT DÉPLAÇABLE
             // ==========================================
-            Panel titleBar = new Panel {
-                Dock = DockStyle.Top,
-                Height = 35,
-                BackColor = Color.FromArgb(240, 240, 240), // Barre blanche/gris clair
-                Padding = new Padding(0)
+            _floatBtn = new Button {
+                Text = "⬇",
+                Size = new Size(45, 45),
+                Location = new Point(20, 20), // Position de départ (en haut à gauche)
+                BackColor = Color.FromArgb(0, 120, 215), // Bleu Windows
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 16, FontStyle.Bold),
+                FlatStyle = FlatStyle.Flat,
+                Cursor = Cursors.Hand,
+                Visible = false // Caché tant que la page n'est pas chargée
             };
-            
-            // Permet de déplacer la fenêtre en glissant la barre
-            titleBar.MouseDown += (s, e) => {
+            _floatBtn.FlatAppearance.BorderSize = 0;
+            _floatBtn.FlatAppearance.MouseOverBackColor = Color.FromArgb(0, 90, 180);
+
+            // Déplacement du bouton
+            _floatBtn.MouseDown += (s, e) => {
                 if (e.Button == MouseButtons.Left) {
-                    NativeMethods.ReleaseCapture();
-                    NativeMethods.SendMessage(_form.Handle, 0xA1, 0x2, 0);
+                    _isDragging = true;
+                    _dragStartPoint = e.Location;
+                }
+            };
+            _floatBtn.MouseMove += (s, e) => {
+                if (_isDragging) {
+                    _floatBtn.Left = e.X + _floatBtn.Left - _dragStartPoint.X;
+                    _floatBtn.Top = e.Y + _floatBtn.Top - _dragStartPoint.Y;
+                }
+            };
+            _floatBtn.MouseUp += (s, e) => {
+                _isDragging = false;
+            };
+
+            // Clic pour ouvrir le dossier (uniquement si on n'a pas glissé)
+            _floatBtn.Click += (s, e) => {
+                if (!_isDragging) {
+                    Process.Start("explorer.exe", _downloadFolder);
                 }
             };
 
-            // Icône et texte à gauche
-            Label titleLabel = new Label {
-                Text = "  ⬛ ZeroCable",
-                AutoSize = false,
-                Width = 150,
-                Dock = DockStyle.Left,
-                TextAlign = ContentAlignment.MiddleLeft,
-                Font = new Font("Segoe UI", 9, FontStyle.Bold),
-                ForeColor = Color.Black
-            };
-            titleLabel.MouseDown += (s, e) => {
-                if (e.Button == MouseButtons.Left) {
-                    NativeMethods.ReleaseCapture();
-                    NativeMethods.SendMessage(_form.Handle, 0xA1, 0x2, 0);
-                }
-            };
-            titleBar.Controls.Add(titleLabel);
-
-            // Bouton Téléchargements
-            Button btnDownloads = CreateTitleBarButton("⬇", Color.FromArgb(0, 120, 215), Color.White);
-            btnDownloads.Dock = DockStyle.Right;
-            btnDownloads.Click += (s, e) => {
-                Process.Start("explorer.exe", _downloadFolder);
-            };
-            titleBar.Controls.Add(btnDownloads);
-
-            // Bouton Fermer
-            Button btnClose = CreateTitleBarButton("✕", Color.Transparent, Color.Black);
-            btnClose.Dock = DockStyle.Right;
-            btnClose.Click += (s, e) => _form.Close();
-            btnClose.MouseEnter += (s, e) => btnClose.BackColor = Color.Red;
-            btnClose.MouseLeave += (s, e) => btnClose.BackColor = Color.Transparent;
-            titleBar.Controls.Add(btnClose);
-
-            // Bouton Agrandir/Restaurer
-            Button btnMax = CreateTitleBarButton("🗖", Color.Transparent, Color.Black);
-            btnMax.Dock = DockStyle.Right;
-            btnMax.Click += (s, e) => {
-                _form.WindowState = _form.WindowState == FormWindowState.Maximized 
-                    ? FormWindowState.Normal 
-                    : FormWindowState.Maximized;
-            };
-            titleBar.Controls.Add(btnMax);
-
-            // Bouton Réduire
-            Button btnMin = CreateTitleBarButton("—", Color.Transparent, Color.Black);
-            btnMin.Dock = DockStyle.Right;
-            btnMin.Click += (s, e) => _form.WindowState = FormWindowState.Minimized;
-            titleBar.Controls.Add(btnMin);
-
-            // Ajout de la barre au formulaire
-            _form.Controls.Add(titleBar);
+            _form.Controls.Add(_floatBtn);
+            _floatBtn.BringToFront(); // S'assure qu'il reste au-dessus
 
             // ==========================================
-            // CONTENU (WebView + Loading Panel)
+            // WEBVIEW & CHARGEMENT
             // ==========================================
             _web = new WebView2 { Dock = DockStyle.Fill, Visible = false };
             _form.Controls.Add(_web);
-            _web.BringToFront(); // Assure que le WebView est bien sous la barre
+            _web.BringToFront(); // Le web passe devant, on remettra le bouton devant après
+            _floatBtn.BringToFront(); // Le bouton flottant repasse au premier plan
 
             _loadingPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(18, 24, 38) };
             
             _status = new Label {
                 Text = "Initialisation...",
                 Location = new Point(0, 200),
-                Width = 800,
+                Width = Screen.PrimaryScreen.Bounds.Width,
                 Height = 50,
                 TextAlign = ContentAlignment.MiddleCenter,
                 ForeColor = Color.FromArgb(0, 240, 255),
@@ -159,11 +137,10 @@ namespace ZeroCable
             };
             
             _manualConnectBtn.Click += (s, e) => {
-                _isSearching = false; // Stoppe le scan
+                _isSearching = false;
                 string rawIp = _manualIpBox.Text.Trim();
                 if (string.IsNullOrEmpty(rawIp)) return;
 
-                // Validation propre de l'IP/URL
                 if (!rawIp.Contains("://")) rawIp = "http://" + rawIp;
                 if (Uri.TryCreate(rawIp, UriKind.Absolute, out var uri)) {
                     SaveIpToMemory(uri.Host);
@@ -178,28 +155,28 @@ namespace ZeroCable
             _loadingPanel.Controls.Add(_manualConnectBtn);
             _form.Controls.Add(_loadingPanel);
             _loadingPanel.BringToFront();
+            _floatBtn.BringToFront(); // Toujours au-dessus de tout
 
             // ==========================================
             // INITIALISATION WEBVIEW
             // ==========================================
             _form.Load += async (s, e) => {
                 try {
-                    var env = await CoreWebView2Environment.CreateAsync(null, null, new CoreWebView2EnvironmentOptions {
-                        AdditionalBrowserArguments = "--disable-features=msWebOOUI,msPdfOOUI"
-                    });
+                    var env = await CoreWebView2Environment.CreateAsync(null, null);
                     await _web.EnsureCoreWebView2Async(env);
                     
                     _web.CoreWebView2.Settings.AreDevToolsEnabled = false;
                     _web.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
                     _web.CoreWebView2.Settings.IsStatusBarEnabled = false;
                     
-                    // On force le téléchargement dans notre dossier dédié
                     _web.CoreWebView2.Profile.DefaultDownloadFolderPath = _downloadFolder;
 
                     _web.CoreWebView2.NavigationCompleted += (a, b) => {
                         if (b.IsSuccess) {
                             _loadingPanel.Visible = false;
                             _web.Visible = true;
+                            _floatBtn.Visible = true; // On affiche le bouton flottant
+                            _floatBtn.BringToFront();
                         } else {
                             _loadingPanel.Visible = true;
                             _web.Visible = false;
@@ -221,7 +198,6 @@ namespace ZeroCable
                             string finalPath = downloadOperation.ResultFilePath;
                             if (!isZeroCableZip || !finalPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) return;
 
-                            // Décompression du dossier ZeroCable
                             string extractPath = finalPath[..^4];
                             if (Directory.Exists(extractPath))
                                 extractPath += "_" + DateTime.Now.ToString("HHmmss");
@@ -241,7 +217,6 @@ namespace ZeroCable
                             }
                         };
                     };
-                    // 👆 FIN GESTION TÉLÉCHARGEMENTS 👆
 
                 } catch (Exception ex) {
                     _status.Text = "Erreur WebView2 : " + ex.Message;
@@ -250,26 +225,8 @@ namespace ZeroCable
             };
         }
 
-        // Méthode utilitaire pour créer les boutons de la barre de titre
-        static Button CreateTitleBarButton(string text, Color backColor, Color foreColor)
-        {
-            Button btn = new Button {
-                Text = text,
-                Width = 45,
-                Height = 35,
-                FlatStyle = FlatStyle.Flat,
-                BackColor = backColor,
-                ForeColor = foreColor,
-                Font = new Font("Segoe UI", 10, FontStyle.Bold),
-                TabStop = false,
-                Cursor = Cursors.Hand
-            };
-            btn.FlatAppearance.BorderSize = 0;
-            return btn;
-        }
-
         // ==========================================
-        // LOGIQUE RÉSEAU (Corrigée)
+        // LOGIQUE RÉSEAU
         // ==========================================
         static string GetCurrentWifiName()
         {
@@ -284,7 +241,6 @@ namespace ZeroCable
                 process.Start();
 
                 string output = process.StandardOutput.ReadToEnd();
-                // Sécurité anti-blocage
                 if (!process.WaitForExit(2000)) {
                     try { process.Kill(); } catch { }
                     return "Timeout";
@@ -323,7 +279,6 @@ namespace ZeroCable
             if (!ips.Contains(ip))
             {
                 ips.Add(ip);
-                // On ne garde que les 15 dernières IPs max pour éviter un fichier géant
                 if (ips.Count > 15) ips.RemoveAt(0); 
                 File.WriteAllLines(_configFile, ips);
             }
@@ -347,7 +302,6 @@ namespace ZeroCable
                         bool found = false;
                         string foundIp = null;
 
-                        // 1. Vérifier les IPs connues
                         foreach (string knownIp in LoadKnownIps())
                         {
                             if (!_isSearching) break;
@@ -356,7 +310,6 @@ namespace ZeroCable
                             }
                         }
 
-                        // 2. Vérifier les IPs magiques (Hotspots classiques)
                         if (!found && _isSearching)
                         {
                             string[] magicIps = new string[] {
@@ -376,7 +329,6 @@ namespace ZeroCable
                             }
                         }
 
-                        // 3. Scan complet du sous-réseau
                         if (!found && _isSearching)
                         {
                             string localIp = "";
@@ -394,7 +346,6 @@ namespace ZeroCable
                             if (!string.IsNullOrEmpty(localIp))
                             {
                                 string subnet = localIp.Substring(0, localIp.LastIndexOf('.'));
-                                // Parallélisation contrôlée pour ne pas surcharger le PC
                                 Parallel.For(1, 255, new ParallelOptions { MaxDegreeOfParallelism = 50 }, (i, state) => {
                                     if (!_isSearching) { state.Stop(); return; }
                                     if (!found) {
@@ -433,7 +384,7 @@ namespace ZeroCable
             try {
                 using (TcpClient client = new TcpClient()) {
                     var result = client.BeginConnect(ip, 8080, null, null);
-                    var success = result.AsyncWaitHandle.WaitOne(250); // Timeout augmenté à 250ms
+                    var success = result.AsyncWaitHandle.WaitOne(250);
                     if (success && client.Connected) {
                         client.EndConnect(result);
                         return true;
@@ -462,7 +413,6 @@ namespace ZeroCable
                     if (_web != null && _web.CoreWebView2 != null) {
                         _web.CoreWebView2.Navigate(url); 
                     } else {
-                        // Limite le nombre de tentatives pour éviter la boucle infinie
                         int retries = 0;
                         Task.Run(async () => {
                             while (retries < 10 && (_web == null || _web.CoreWebView2 == null)) {
@@ -479,14 +429,5 @@ namespace ZeroCable
                 }
             }));
         }
-    }
-
-    // Classe utilitaire pour déplacer la fenêtre sans bordure
-    public static class NativeMethods
-    {
-        [System.Runtime.InteropServices.DllImport("user32.dll")]
-        public static extern int SendMessage(IntPtr hWnd, int Msg, int wParam, int lParam);
-        [System.Runtime.InteropServices.DllImport("user32.dll")]
-        public static extern bool ReleaseCapture();
     }
 }
