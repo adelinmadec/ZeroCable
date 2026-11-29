@@ -3,14 +3,12 @@ using System.Drawing;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Net.NetworkInformation;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.WinForms;
 using Microsoft.Web.WebView2.Core;
-using System.Threading.Tasks;
-using System.Collections.Generic;
-using System.Net.NetworkInformation;
-using System.Linq;
 using System.Diagnostics;
 
 namespace ZeroCable
@@ -26,11 +24,15 @@ namespace ZeroCable
         
         static volatile bool _isSearching = false;
         static string _configFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZeroCable_IPs.txt");
+        
+        // Dossier de téléchargement
+        static string _downloadFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "ZeroCable");
 
         [STAThread]
         static void Main()
         {
             ApplicationConfiguration.Initialize();
+            Directory.CreateDirectory(_downloadFolder); // S'assure que le dossier existe
             BuildUI();
             StartAutoDiscovery();
             Application.Run(_form);
@@ -44,11 +46,87 @@ namespace ZeroCable
                 Height = 600,
                 StartPosition = FormStartPosition.CenterScreen,
                 BackColor = Color.FromArgb(18, 24, 38),
-                WindowState = FormWindowState.Maximized 
+                WindowState = FormWindowState.Maximized,
+                FormBorderStyle = FormBorderStyle.None // On enlève la bordure Windows
             };
 
+            // ==========================================
+            // BARRE DE TITRE PERSONNALISÉE
+            // ==========================================
+            Panel titleBar = new Panel {
+                Dock = DockStyle.Top,
+                Height = 35,
+                BackColor = Color.FromArgb(240, 240, 240), // Barre blanche/gris clair
+                Padding = new Padding(0)
+            };
+            
+            // Permet de déplacer la fenêtre en glissant la barre
+            titleBar.MouseDown += (s, e) => {
+                if (e.Button == MouseButtons.Left) {
+                    NativeMethods.ReleaseCapture();
+                    NativeMethods.SendMessage(_form.Handle, 0xA1, 0x2, 0);
+                }
+            };
+
+            // Icône et texte à gauche
+            Label titleLabel = new Label {
+                Text = "  ⬛ ZeroCable",
+                AutoSize = false,
+                Width = 150,
+                Dock = DockStyle.Left,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Font = new Font("Segoe UI", 9, FontStyle.Bold),
+                ForeColor = Color.Black
+            };
+            titleLabel.MouseDown += (s, e) => {
+                if (e.Button == MouseButtons.Left) {
+                    NativeMethods.ReleaseCapture();
+                    NativeMethods.SendMessage(_form.Handle, 0xA1, 0x2, 0);
+                }
+            };
+            titleBar.Controls.Add(titleLabel);
+
+            // Bouton Téléchargements
+            Button btnDownloads = CreateTitleBarButton("⬇", Color.FromArgb(0, 120, 215), Color.White);
+            btnDownloads.Dock = DockStyle.Right;
+            btnDownloads.Click += (s, e) => {
+                Process.Start("explorer.exe", _downloadFolder);
+            };
+            titleBar.Controls.Add(btnDownloads);
+
+            // Bouton Fermer
+            Button btnClose = CreateTitleBarButton("✕", Color.Transparent, Color.Black);
+            btnClose.Dock = DockStyle.Right;
+            btnClose.Click += (s, e) => _form.Close();
+            btnClose.MouseEnter += (s, e) => btnClose.BackColor = Color.Red;
+            btnClose.MouseLeave += (s, e) => btnClose.BackColor = Color.Transparent;
+            titleBar.Controls.Add(btnClose);
+
+            // Bouton Agrandir/Restaurer
+            Button btnMax = CreateTitleBarButton("🗖", Color.Transparent, Color.Black);
+            btnMax.Dock = DockStyle.Right;
+            btnMax.Click += (s, e) => {
+                _form.WindowState = _form.WindowState == FormWindowState.Maximized 
+                    ? FormWindowState.Normal 
+                    : FormWindowState.Maximized;
+            };
+            titleBar.Controls.Add(btnMax);
+
+            // Bouton Réduire
+            Button btnMin = CreateTitleBarButton("—", Color.Transparent, Color.Black);
+            btnMin.Dock = DockStyle.Right;
+            btnMin.Click += (s, e) => _form.WindowState = FormWindowState.Minimized;
+            titleBar.Controls.Add(btnMin);
+
+            // Ajout de la barre au formulaire
+            _form.Controls.Add(titleBar);
+
+            // ==========================================
+            // CONTENU (WebView + Loading Panel)
+            // ==========================================
             _web = new WebView2 { Dock = DockStyle.Fill, Visible = false };
             _form.Controls.Add(_web);
+            _web.BringToFront(); // Assure que le WebView est bien sous la barre
 
             _loadingPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(18, 24, 38) };
             
@@ -81,10 +159,17 @@ namespace ZeroCable
             };
             
             _manualConnectBtn.Click += (s, e) => {
-                string ip = _manualIpBox.Text.Trim().Replace("http://", "").Replace(":8080", "").Replace("/", "");
-                if (!string.IsNullOrEmpty(ip)) {
-                    SaveIpToMemory(ip);
-                    LoadPage(ip);
+                _isSearching = false; // Stoppe le scan
+                string rawIp = _manualIpBox.Text.Trim();
+                if (string.IsNullOrEmpty(rawIp)) return;
+
+                // Validation propre de l'IP/URL
+                if (!rawIp.Contains("://")) rawIp = "http://" + rawIp;
+                if (Uri.TryCreate(rawIp, UriKind.Absolute, out var uri)) {
+                    SaveIpToMemory(uri.Host);
+                    LoadPage(uri.Host);
+                } else {
+                    MessageBox.Show("Adresse IP invalide.", "Erreur", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             };
 
@@ -94,14 +179,23 @@ namespace ZeroCable
             _form.Controls.Add(_loadingPanel);
             _loadingPanel.BringToFront();
 
+            // ==========================================
+            // INITIALISATION WEBVIEW
+            // ==========================================
             _form.Load += async (s, e) => {
                 try {
-                    var env = await CoreWebView2Environment.CreateAsync(null, null);
+                    var env = await CoreWebView2Environment.CreateAsync(null, null, new CoreWebView2EnvironmentOptions {
+                        AdditionalBrowserArguments = "--disable-features=msWebOOUI,msPdfOOUI"
+                    });
                     await _web.EnsureCoreWebView2Async(env);
+                    
                     _web.CoreWebView2.Settings.AreDevToolsEnabled = false;
                     _web.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
                     _web.CoreWebView2.Settings.IsStatusBarEnabled = false;
                     
+                    // On force le téléchargement dans notre dossier dédié
+                    _web.CoreWebView2.Profile.DefaultDownloadFolderPath = _downloadFolder;
+
                     _web.CoreWebView2.NavigationCompleted += (a, b) => {
                         if (b.IsSuccess) {
                             _loadingPanel.Visible = false;
@@ -109,16 +203,74 @@ namespace ZeroCable
                         } else {
                             _loadingPanel.Visible = true;
                             _web.Visible = false;
-                            _status.Text = "Erreur de chargement.";
+                            _status.Text = $"Erreur : {b.WebErrorStatus}";
                             _status.ForeColor = Color.Red;
                         }
                     };
+
+                    // 👇 GESTION INTELLIGENTE DES TÉLÉCHARGEMENTS 👇
+                    _web.CoreWebView2.DownloadStarting += (sender, args) =>
+                    {
+                        var downloadOperation = args.DownloadOperation;
+                        bool isZeroCableZip = downloadOperation.Uri.Contains("/download_zip");
+
+                        downloadOperation.StateChanged += (s2, e2) =>
+                        {
+                            if (downloadOperation.State != CoreWebView2DownloadState.Completed) return;
+
+                            string finalPath = downloadOperation.ResultFilePath;
+                            if (!isZeroCableZip || !finalPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) return;
+
+                            // Décompression du dossier ZeroCable
+                            string extractPath = finalPath[..^4];
+                            if (Directory.Exists(extractPath))
+                                extractPath += "_" + DateTime.Now.ToString("HHmmss");
+
+                            try
+                            {
+                                System.IO.Compression.ZipFile.ExtractToDirectory(finalPath, extractPath);
+                                File.Delete(finalPath);
+
+                                string safePath = System.Text.Json.JsonSerializer.Serialize(extractPath);
+                                _web.CoreWebView2.ExecuteScriptAsync($"alert('📦 Dossier téléchargé et décompressé !\\n\\n' + {safePath});");
+                            }
+                            catch (Exception ex)
+                            {
+                                string safeMsg = System.Text.Json.JsonSerializer.Serialize(ex.Message);
+                                _web.CoreWebView2.ExecuteScriptAsync($"alert('❌ Erreur de décompression : ' + {safeMsg});");
+                            }
+                        };
+                    };
+                    // 👆 FIN GESTION TÉLÉCHARGEMENTS 👆
+
                 } catch (Exception ex) {
                     _status.Text = "Erreur WebView2 : " + ex.Message;
+                    _status.ForeColor = Color.Red;
                 }
             };
         }
 
+        // Méthode utilitaire pour créer les boutons de la barre de titre
+        static Button CreateTitleBarButton(string text, Color backColor, Color foreColor)
+        {
+            Button btn = new Button {
+                Text = text,
+                Width = 45,
+                Height = 35,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = backColor,
+                ForeColor = foreColor,
+                Font = new Font("Segoe UI", 10, FontStyle.Bold),
+                TabStop = false,
+                Cursor = Cursors.Hand
+            };
+            btn.FlatAppearance.BorderSize = 0;
+            return btn;
+        }
+
+        // ==========================================
+        // LOGIQUE RÉSEAU (Corrigée)
+        // ==========================================
         static string GetCurrentWifiName()
         {
             try
@@ -132,17 +284,18 @@ namespace ZeroCable
                 process.Start();
 
                 string output = process.StandardOutput.ReadToEnd();
-                process.WaitForExit();
+                // Sécurité anti-blocage
+                if (!process.WaitForExit(2000)) {
+                    try { process.Kill(); } catch { }
+                    return "Timeout";
+                }
 
                 foreach (string line in output.Split('\n'))
                 {
                     if (line.Trim().StartsWith("SSID") && !line.Trim().StartsWith("BSSID"))
                     {
                         int index = line.IndexOf(':');
-                        if (index >= 0)
-                        {
-                            return line.Substring(index + 1).Trim();
-                        }
+                        if (index >= 0) return line.Substring(index + 1).Trim();
                     }
                 }
             }
@@ -170,6 +323,8 @@ namespace ZeroCable
             if (!ips.Contains(ip))
             {
                 ips.Add(ip);
+                // On ne garde que les 15 dernières IPs max pour éviter un fichier géant
+                if (ips.Count > 15) ips.RemoveAt(0); 
                 File.WriteAllLines(_configFile, ips);
             }
         }
@@ -192,16 +347,16 @@ namespace ZeroCable
                         bool found = false;
                         string foundIp = null;
 
-                        List<string> knownIps = LoadKnownIps();
-                        foreach (string knownIp in knownIps)
+                        // 1. Vérifier les IPs connues
+                        foreach (string knownIp in LoadKnownIps())
                         {
+                            if (!_isSearching) break;
                             if (CheckIp(knownIp)) {
-                                found = true;
-                                foundIp = knownIp;
-                                break;
+                                found = true; foundIp = knownIp; break;
                             }
                         }
 
+                        // 2. Vérifier les IPs magiques (Hotspots classiques)
                         if (!found && _isSearching)
                         {
                             string[] magicIps = new string[] {
@@ -214,14 +369,14 @@ namespace ZeroCable
 
                             foreach (string magicIp in magicIps)
                             {
+                                if (!_isSearching) break;
                                 if (CheckIp(magicIp)) {
-                                    found = true;
-                                    foundIp = magicIp;
-                                    break;
+                                    found = true; foundIp = magicIp; break;
                                 }
                             }
                         }
 
+                        // 3. Scan complet du sous-réseau
                         if (!found && _isSearching)
                         {
                             string localIp = "";
@@ -229,8 +384,7 @@ namespace ZeroCable
                                 if (ni.OperationalStatus == OperationalStatus.Up && ni.NetworkInterfaceType != NetworkInterfaceType.Loopback) {
                                     foreach (UnicastIPAddressInformation ip in ni.GetIPProperties().UnicastAddresses) {
                                         if (ip.Address.AddressFamily == AddressFamily.InterNetwork) {
-                                            localIp = ip.Address.ToString();
-                                            break;
+                                            localIp = ip.Address.ToString(); break;
                                         }
                                     }
                                 }
@@ -240,21 +394,18 @@ namespace ZeroCable
                             if (!string.IsNullOrEmpty(localIp))
                             {
                                 string subnet = localIp.Substring(0, localIp.LastIndexOf('.'));
-                                List<Task> tasks = new List<Task>();
-                                object lockObj = new object();
-
-                                for (int i = 1; i < 255; i++)
-                                {
-                                    string testIp = subnet + "." + i;
-                                    tasks.Add(Task.Run(() => {
+                                // Parallélisation contrôlée pour ne pas surcharger le PC
+                                Parallel.For(1, 255, new ParallelOptions { MaxDegreeOfParallelism = 50 }, (i, state) => {
+                                    if (!_isSearching) { state.Stop(); return; }
+                                    if (!found) {
+                                        string testIp = subnet + "." + i;
                                         if (CheckIp(testIp)) {
-                                            lock (lockObj) {
-                                                if (!found) { found = true; foundIp = testIp; }
+                                            lock (typeof(Program)) {
+                                                if (!found) { found = true; foundIp = testIp; state.Stop(); }
                                             }
                                         }
-                                    }));
-                                }
-                                Task.WaitAll(tasks.ToArray());
+                                    }
+                                });
                             }
                         }
 
@@ -282,7 +433,7 @@ namespace ZeroCable
             try {
                 using (TcpClient client = new TcpClient()) {
                     var result = client.BeginConnect(ip, 8080, null, null);
-                    var success = result.AsyncWaitHandle.WaitOne(100); 
+                    var success = result.AsyncWaitHandle.WaitOne(250); // Timeout augmenté à 250ms
                     if (success && client.Connected) {
                         client.EndConnect(result);
                         return true;
@@ -295,8 +446,6 @@ namespace ZeroCable
         static void LoadPage(string ip)
         {
             _isSearching = false;
-            
-            // SÉCURITÉ : On vérifie que la fenêtre et le WebView existent avant d'agir
             if (_form == null || _form.IsDisposed) return;
 
             _form.BeginInvoke(new Action(() => {
@@ -310,17 +459,34 @@ namespace ZeroCable
                 _form.Text = "ZeroCable - " + ip;
                 
                 try {
-                    // SÉCURITÉ : On vérifie que le WebView est prêt
                     if (_web != null && _web.CoreWebView2 != null) {
                         _web.CoreWebView2.Navigate(url); 
                     } else {
-                        // Si le WebView n'est pas prêt, on attend 500ms et on réessaie
-                        Task.Delay(500).ContinueWith(t => LoadPage(ip));
+                        // Limite le nombre de tentatives pour éviter la boucle infinie
+                        int retries = 0;
+                        Task.Run(async () => {
+                            while (retries < 10 && (_web == null || _web.CoreWebView2 == null)) {
+                                await Task.Delay(500);
+                                retries++;
+                            }
+                            if (_web?.CoreWebView2 != null) {
+                                _form.BeginInvoke(new Action(() => _web.CoreWebView2.Navigate(url)));
+                            }
+                        });
                     }
                 } catch (Exception ex) {
                     _status.Text = "Erreur : " + ex.Message;
                 }
             }));
         }
+    }
+
+    // Classe utilitaire pour déplacer la fenêtre sans bordure
+    public static class NativeMethods
+    {
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        public static extern int SendMessage(IntPtr hWnd, int Msg, int wParam, int lParam);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        public static extern bool ReleaseCapture();
     }
 }
