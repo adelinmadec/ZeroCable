@@ -25,13 +25,18 @@ namespace ZeroCable
         
         static volatile bool _isSearching = false;
         static string _configFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZeroCable_IPs.txt");
-        
-        // Le dossier par défaut si l'utilisateur ne choisit rien
         static string _downloadFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "ZeroCable");
 
+        // Variables pour le bouton flottant
         static Button _floatBtn;
+        static DateTime _mouseDownTime;
         static bool _isDragging = false;
         static Point _dragStartPoint = new Point(0, 0);
+
+        // Variables pour le panneau des téléchargements
+        static Panel _downloadPanel;
+        static ListBox _downloadList;
+        static bool _isDownloadPanelOpen = false;
 
         [STAThread]
         static void Main()
@@ -127,26 +132,84 @@ namespace ZeroCable
 
             _floatBtn.MouseDown += (s, e) => {
                 if (e.Button == MouseButtons.Left) {
-                    _isDragging = true;
+                    _mouseDownTime = DateTime.Now;
                     _dragStartPoint = e.Location;
+                    _isDragging = false;
                 }
             };
+
             _floatBtn.MouseMove += (s, e) => {
-                if (_isDragging) {
-                    _floatBtn.Left = e.X + _floatBtn.Left - _dragStartPoint.X;
-                    _floatBtn.Top = e.Y + _floatBtn.Top - _dragStartPoint.Y;
+                if (e.Button == MouseButtons.Left) {
+                    if ((DateTime.Now - _mouseDownTime).TotalMilliseconds > 300) {
+                        _isDragging = true;
+                        _floatBtn.Left = e.X + _floatBtn.Left - _dragStartPoint.X;
+                        _floatBtn.Top = e.Y + _floatBtn.Top - _dragStartPoint.Y;
+                    }
                 }
             };
-            _floatBtn.MouseUp += (s, e) => { _isDragging = false; };
-            
-            _floatBtn.MouseClick += (s, e) => {
+
+            _floatBtn.MouseUp += (s, e) => {
                 if (e.Button == MouseButtons.Left) {
-                    Process.Start("explorer.exe", _downloadFolder);
+                    if (!_isDragging && (DateTime.Now - _mouseDownTime).TotalMilliseconds < 300) {
+                        // Au lieu d'ouvrir le dossier Windows, on ouvre le panneau des téléchargements
+                        ToggleDownloadPanel();
+                    }
+                    _isDragging = false;
                 }
             };
 
             // ==========================================
-            // INITIALISATION WEBVIEW
+            // PANNEAU DES TÉLÉCHARGEMENTS (Style Chrome)
+            // ==========================================
+            _downloadPanel = new Panel {
+                Size = new Size(400, 300),
+                BackColor = Color.FromArgb(30, 30, 30),
+                Visible = false,
+                BorderStyle = BorderStyle.FixedSingle
+            };
+            // Position en bas à droite de l'écran
+            _downloadPanel.Location = new Point(_form.Width - 420, _form.Height - 340);
+            _downloadPanel.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
+
+            Label titleDownload = new Label {
+                Text = "Téléchargements",
+                Dock = DockStyle.Top,
+                Height = 30,
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 12, FontStyle.Bold),
+                TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(10, 0, 0, 0)
+            };
+
+            Button closeDownloadBtn = new Button {
+                Text = "X",
+                Size = new Size(30, 30),
+                Dock = DockStyle.Right,
+                FlatStyle = FlatStyle.Flat,
+                ForeColor = Color.White,
+                BackColor = Color.Transparent
+            };
+            closeDownloadBtn.FlatAppearance.BorderSize = 0;
+            closeDownloadBtn.Click += (s, e) => { _downloadPanel.Visible = false; _isDownloadPanelOpen = false; };
+
+            _downloadList = new ListBox {
+                Dock = DockStyle.Fill,
+                BackColor = Color.FromArgb(45, 45, 45),
+                ForeColor = Color.White,
+                BorderStyle = BorderStyle.None,
+                Font = new Font("Segoe UI", 10)
+            };
+
+            _downloadPanel.Controls.Add(_downloadList);
+            _downloadPanel.Controls.Add(closeDownloadBtn);
+            _downloadPanel.Controls.Add(titleDownload);
+            
+            // On l'ajoute au formulaire principal (et non au WebView pour qu'il puisse être au-dessus)
+            _form.Controls.Add(_downloadPanel);
+            _downloadPanel.BringToFront();
+
+            // ==========================================
+            // INITIALISATION WEBVIEW & TÉLÉCHARGEMENTS
             // ==========================================
             _form.Load += async (s, e) => {
                 try {
@@ -156,7 +219,6 @@ namespace ZeroCable
                     _web.CoreWebView2.Settings.AreDevToolsEnabled = false;
                     _web.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
                     _web.CoreWebView2.Settings.IsStatusBarEnabled = false;
-                    
                     _web.CoreWebView2.Profile.DefaultDownloadFolderPath = _downloadFolder;
 
                     _web.Controls.Add(_floatBtn);
@@ -176,91 +238,100 @@ namespace ZeroCable
                         }
                     };
 
-                    // 👇 GESTION DES TÉLÉCHARGEMENTS ET DÉCOMPRESSION 👇
                     _web.CoreWebView2.DownloadStarting += (sender, args) =>
                     {
                         var downloadOperation = args.DownloadOperation;
                         bool isZeroCableZip = downloadOperation.Uri.Contains("/download_zip");
+                        string fileName = Path.GetFileName(args.ResultFilePath);
 
-                        // On laisse WebView2 décider où mettre le fichier (là où l'utilisateur a cliqué)
-                        string finalPath = args.ResultFilePath;
+                        // Ajouter à la liste visuelle
+                        int index = _downloadList.Items.Add($"[En cours] {fileName} - 0%");
+                        _downloadList.TopIndex = _downloadList.Items.Count - 1;
+
+                        downloadOperation.BytesReceivedChanged += (s3, e3) => {
+                            if (downloadOperation.TotalBytesToReceive > 0) {
+                                long progress = (downloadOperation.BytesReceived * 100) / downloadOperation.TotalBytesToReceive;
+                                _form.BeginInvoke(new Action(() => {
+                                    if (index < _downloadList.Items.Count) {
+                                        _downloadList.Items[index] = $"[{progress}%] {fileName}";
+                                    }
+                                }));
+                            }
+                        };
 
                         downloadOperation.StateChanged += (s2, e2) =>
                         {
-                            if (downloadOperation.State != CoreWebView2DownloadState.Completed) return;
+                            if (downloadOperation.State == CoreWebView2DownloadState.Completed) {
+                                _form.BeginInvoke(new Action(() => {
+                                    if (index < _downloadList.Items.Count) {
+                                        _downloadList.Items[index] = $"[Terminé] {fileName}";
+                                    }
+                                }));
 
-                            string pathAfterDownload = downloadOperation.ResultFilePath;
-                            
-                            if (!isZeroCableZip || !pathAfterDownload.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) 
-                                return;
+                                string pathAfterDownload = downloadOperation.ResultFilePath;
+                                if (!isZeroCableZip || !pathAfterDownload.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) 
+                                    return;
 
-                            // ✅ DÉCOMPRESSION INTELLIGENTE
-                            // On lance une tâche qui attend que le fichier soit VRAIMENT prêt sur le disque
-                            Task.Run(async () =>
-                            {
-                                string extractPath = Path.Combine(
-                                    Path.GetDirectoryName(pathAfterDownload), 
-                                    Path.GetFileNameWithoutExtension(pathAfterDownload)
-                                );
-
-                                if (Directory.Exists(extractPath))
-                                    extractPath += "_" + DateTime.Now.ToString("HHmmss");
-
-                                // Boucle d'attente : max 15 secondes (30 x 500ms)
-                                int attempts = 0;
-                                bool success = false;
-
-                                while (attempts < 30 && !success)
+                                Task.Run(async () =>
                                 {
-                                    try
+                                    string extractPath = Path.Combine(
+                                        Path.GetDirectoryName(pathAfterDownload), 
+                                        Path.GetFileNameWithoutExtension(pathAfterDownload)
+                                    );
+
+                                    if (Directory.Exists(extractPath))
+                                        extractPath += "_" + DateTime.Now.ToString("HHmmss");
+
+                                    int attempts = 0;
+                                    bool success = false;
+
+                                    while (attempts < 30 && !success)
                                     {
-                                        // On vérifie si le fichier existe et s'il n'est plus verrouillé
-                                        if (File.Exists(pathAfterDownload))
+                                        try
                                         {
-                                            using (FileStream fs = File.Open(pathAfterDownload, FileMode.Open, FileAccess.Read, FileShare.None))
+                                            if (File.Exists(pathAfterDownload))
                                             {
-                                                fs.Close();
+                                                using (FileStream fs = File.Open(pathAfterDownload, FileMode.Open, FileAccess.Read, FileShare.None))
+                                                {
+                                                    fs.Close();
+                                                }
+
+                                                System.IO.Compression.ZipFile.ExtractToDirectory(pathAfterDownload, extractPath);
+                                                File.Delete(pathAfterDownload);
+                                                success = true;
                                             }
-
-                                            // Si on arrive ici, le fichier est prêt ! On décompresse.
-                                            System.IO.Compression.ZipFile.ExtractToDirectory(pathAfterDownload, extractPath);
-                                            File.Delete(pathAfterDownload);
-                                            success = true;
                                         }
+                                        catch (IOException) { }
+                                        catch (Exception ex)
+                                        {
+                                            string safeMsg = System.Text.Json.JsonSerializer.Serialize(ex.Message);
+                                            _form.BeginInvoke(new Action(() => {
+                                                _downloadList.Items.Add($"[Erreur] {fileName} - {ex.Message}");
+                                            }));
+                                            return;
+                                        }
+
+                                        attempts++;
+                                        if (!success) await Task.Delay(500);
                                     }
-                                    catch (IOException)
+
+                                    if (success)
                                     {
-                                        // Le fichier est encore verrouillé par Windows, on attend
-                                    }
-                                    catch (Exception ex)
-                                    {
-                                        // Autre erreur (disque plein, permission refusée, etc.)
-                                        string safeMsg = System.Text.Json.JsonSerializer.Serialize(ex.Message);
                                         _form.BeginInvoke(new Action(() => {
-                                            _web.CoreWebView2.ExecuteScriptAsync($"alert('❌ Erreur de décompression :\\n' + {safeMsg});");
+                                            if (index < _downloadList.Items.Count) {
+                                                _downloadList.Items[index] = $"[Décompressé] {fileName}";
+                                            }
                                         }));
-                                        return; // On arrête là
                                     }
-
-                                    attempts++;
-                                    if (!success) await Task.Delay(500); // On attend un demi-seconde
-                                }
-
-                                // Résultat final
-                                if (success)
-                                {
-                                    string safePath = System.Text.Json.JsonSerializer.Serialize(extractPath);
-                                    _form.BeginInvoke(new Action(() => {
-                                        _web.CoreWebView2.ExecuteScriptAsync($"alert('📦 Dossier décompressé à côté du ZIP !\\n\\nEmplacement :\\n' + {safePath});");
-                                    }));
-                                }
-                                else
-                                {
-                                    _form.BeginInvoke(new Action(() => {
-                                        _web.CoreWebView2.ExecuteScriptAsync("alert('⚠️ Le fichier ZIP a été téléchargé, mais la décompression a pris trop de temps. Vérifiez manuellement.');");
-                                    }));
-                                }
-                            });
+                                });
+                            }
+                            else if (downloadOperation.State == CoreWebView2DownloadState.Interrupted) {
+                                _form.BeginInvoke(new Action(() => {
+                                    if (index < _downloadList.Items.Count) {
+                                        _downloadList.Items[index] = $"[Annulé] {fileName}";
+                                    }
+                                }));
+                            }
                         };
                     };
 
@@ -269,6 +340,16 @@ namespace ZeroCable
                     _status.ForeColor = Color.Red;
                 }
             };
+        }
+
+        // Affiche ou cache le panneau des téléchargements
+        static void ToggleDownloadPanel()
+        {
+            _isDownloadPanelOpen = !_isDownloadPanelOpen;
+            _downloadPanel.Visible = _isDownloadPanelOpen;
+            if (_isDownloadPanelOpen) {
+                _downloadPanel.BringToFront();
+            }
         }
 
         // ==========================================
