@@ -12,6 +12,7 @@ using Microsoft.Web.WebView2.Core;
 using System.Diagnostics;
 using System.Collections.Generic;
 using System.Net.Http;
+using System.IO.Compression;
 
 namespace ZeroCable
 {
@@ -223,6 +224,7 @@ namespace ZeroCable
                 if (text.Contains("[Terminé]")) brush = Brushes.LimeGreen;
                 else if (text.Contains("[En cours]")) brush = Brushes.Orange;
                 else if (text.Contains("[Erreur]")) brush = Brushes.Red;
+                else if (text.Contains("[Compression...]")) brush = Brushes.Orange;
                 else if (text.Contains("[Debug]")) brush = Brushes.Cyan;
                 else if (text.Contains("[Info]")) brush = Brushes.LightBlue;
 
@@ -237,6 +239,37 @@ namespace ZeroCable
 
             _form.Controls.Add(_downloadPanel);
             _downloadPanel.BringToFront();
+
+            // ==========================================
+            // DRAG & DROP : compresser un dossier déposé
+            // dans SON PROPRE dossier parent
+            // ==========================================
+            _form.AllowDrop = true;
+
+            _form.DragEnter += (s, e) => {
+                if (e.Data.GetDataPresent(DataFormats.FileDrop))
+                    e.Effect = DragDropEffects.Copy;
+                else
+                    e.Effect = DragDropEffects.None;
+            };
+
+            _form.DragDrop += (s, e) => {
+                string[] paths = (string[])e.Data.GetData(DataFormats.FileDrop);
+                if (paths == null || paths.Length == 0) return;
+
+                foreach (string path in paths)
+                {
+                    if (Directory.Exists(path))
+                    {
+                        CompressFolderInPlace(path);
+                    }
+                    else if (File.Exists(path))
+                    {
+                        // Un fichier déposé : on le copie à côté de lui-même ? Non — on le compresse en .zip
+                        CompressFileInPlace(path);
+                    }
+                }
+            };
 
             // ==========================================
             // INITIALISATION WEBVIEW
@@ -267,13 +300,12 @@ namespace ZeroCable
                         }
                     };
 
-                    // Interception du clic sur un lien de téléchargement
+                    // Clic sur un lien de téléchargement (fichiers ou dossiers depuis le téléphone)
                     _web.CoreWebView2.NewWindowRequested += (sender, args) => {
                         args.Handled = true;
                         TriggerHttpDownload(args.Uri);
                     };
 
-                    // Interception des téléchargements directs (dossiers inclus)
                     _web.CoreWebView2.DownloadStarting += (sender, args) => {
                         args.Cancel = true;
                         TriggerHttpDownload(args.DownloadOperation.Uri);
@@ -287,12 +319,127 @@ namespace ZeroCable
         }
 
         // ==========================================
-        // TÉLÉCHARGEMENT VIA HTTPCLIENT (fichiers ET dossiers ZIP)
+        // COMPRESSION D'UN DOSSIER DÉPOSÉ → ZIP DANS SON DOSSIER PARENT
+        // ==========================================
+        static async void CompressFolderInPlace(string folderPath)
+        {
+            string cleanPath = folderPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string parentDir = Path.GetDirectoryName(cleanPath);
+            string folderName = Path.GetFileName(cleanPath);
+
+            if (string.IsNullOrEmpty(parentDir) || string.IsNullOrEmpty(folderName))
+            {
+                AddDownloadMessage($"[Erreur] Dossier invalide : {folderPath}");
+                return;
+            }
+
+            string zipPath = Path.Combine(parentDir, folderName + ".zip");
+
+            // Ne pas écraser un ZIP existant
+            if (File.Exists(zipPath))
+                zipPath = Path.Combine(parentDir, folderName + "_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".zip");
+
+            int index = -1;
+            _form.BeginInvoke(new Action(() => {
+                index = _downloadList.Items.Add($"[Compression...] {folderName}");
+                _downloadList.TopIndex = _downloadList.Items.Count - 1;
+                if (!_isDownloadPanelOpen) ToggleDownloadPanel();
+            }));
+
+            try
+            {
+                await Task.Run(() => {
+                    if (File.Exists(zipPath)) File.Delete(zipPath);
+                    ZipFile.CreateFromDirectory(cleanPath, zipPath, CompressionLevel.Optimal, false);
+                });
+
+                _form.BeginInvoke(new Action(() => {
+                    if (index >= 0 && index < _downloadList.Items.Count)
+                    {
+                        _downloadList.Items[index] = $"[Terminé] {Path.GetFileName(zipPath)} → {parentDir}";
+                        _downloadList.Invalidate();
+                    }
+                }));
+            }
+            catch (Exception ex)
+            {
+                _form.BeginInvoke(new Action(() => {
+                    if (index >= 0 && index < _downloadList.Items.Count)
+                    {
+                        _downloadList.Items[index] = $"[Erreur] {folderName} : {ex.Message}";
+                        _downloadList.Invalidate();
+                    }
+                }));
+            }
+        }
+
+        // ==========================================
+        // COMPRESSION D'UN FICHIER DÉPOSÉ → ZIP DANS SON DOSSIER PARENT
+        // ==========================================
+        static async void CompressFileInPlace(string filePath)
+        {
+            string parentDir = Path.GetDirectoryName(filePath);
+            string fileName = Path.GetFileName(filePath);
+            if (string.IsNullOrEmpty(parentDir) || string.IsNullOrEmpty(fileName))
+            {
+                AddDownloadMessage($"[Erreur] Fichier invalide : {filePath}");
+                return;
+            }
+
+            // Si c'est déjà un ZIP, on ne fait rien
+            if (fileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+            {
+                AddDownloadMessage($"[Info] {fileName} est déjà un ZIP");
+                return;
+            }
+
+            string zipPath = Path.Combine(parentDir, fileName + ".zip");
+            if (File.Exists(zipPath))
+                zipPath = Path.Combine(parentDir, fileName + "_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".zip");
+
+            int index = -1;
+            _form.BeginInvoke(new Action(() => {
+                index = _downloadList.Items.Add($"[Compression...] {fileName}");
+                _downloadList.TopIndex = _downloadList.Items.Count - 1;
+                if (!_isDownloadPanelOpen) ToggleDownloadPanel();
+            }));
+
+            try
+            {
+                await Task.Run(() => {
+                    if (File.Exists(zipPath)) File.Delete(zipPath);
+                    using (var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+                    {
+                        zip.CreateEntryFromFile(filePath, fileName, CompressionLevel.Optimal);
+                    }
+                });
+
+                _form.BeginInvoke(new Action(() => {
+                    if (index >= 0 && index < _downloadList.Items.Count)
+                    {
+                        _downloadList.Items[index] = $"[Terminé] {Path.GetFileName(zipPath)} → {parentDir}";
+                        _downloadList.Invalidate();
+                    }
+                }));
+            }
+            catch (Exception ex)
+            {
+                _form.BeginInvoke(new Action(() => {
+                    if (index >= 0 && index < _downloadList.Items.Count)
+                    {
+                        _downloadList.Items[index] = $"[Erreur] {fileName} : {ex.Message}";
+                        _downloadList.Invalidate();
+                    }
+                }));
+            }
+        }
+
+        // ==========================================
+        // TÉLÉCHARGEMENT DEPUIS LE TÉLÉPHONE (fichiers ET dossiers ZIP)
+        // → TOUJOURS dans _downloadFolder (Downloads\ZeroCable)
         // ==========================================
         static async void TriggerHttpDownload(string url)
         {
-            AddDownloadMessage($"[Debug] URL = {url}");
-
             // 1) Nom provisoire à partir du dernier segment de l'URL
             string fileName = null;
             try
@@ -403,7 +550,7 @@ namespace ZeroCable
                 // 7) Terminé : le ZIP reste intact dans _downloadFolder
                 _form.BeginInvoke(new Action(() => {
                     if (index >= 0 && index < _downloadList.Items.Count) {
-                        _downloadList.Items[index] = $"[Terminé] {fileName}";
+                        _downloadList.Items[index] = $"[Terminé] {fileName} → {_downloadFolder}";
                         _downloadList.Invalidate();
                     }
                 }));
@@ -420,7 +567,7 @@ namespace ZeroCable
         }
 
         // ==========================================
-        // HELPER : ajouter un message dans la liste
+        // HELPERS UI
         // ==========================================
         static void AddDownloadMessage(string msg)
         {
@@ -442,7 +589,7 @@ namespace ZeroCable
         }
 
         // ==========================================
-        // LOGIQUE RÉSEAU
+        // LOGIQUE RÉSEAU (inchangée)
         // ==========================================
         static string GetCurrentWifiName()
         {
