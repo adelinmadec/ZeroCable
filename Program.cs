@@ -23,7 +23,7 @@ namespace ZeroCable
         static Panel _loadingPanel;
         static TextBox _manualIpBox;
         static Button _manualConnectBtn;
-        
+
         static volatile bool _isSearching = false;
         static string _configFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZeroCable_IPs.txt");
         static string _downloadFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "ZeroCable");
@@ -33,7 +33,7 @@ namespace ZeroCable
         static DateTime _mouseDownTime;
         static bool _isDragging = false;
         static Point _dragStartPoint = new Point(0, 0);
-        
+
         static Panel _downloadPanel;
         static ListBox _downloadList;
         static Button _btnOpenFolder;
@@ -57,11 +57,11 @@ namespace ZeroCable
                 Height = 600,
                 StartPosition = FormStartPosition.CenterScreen,
                 BackColor = Color.FromArgb(18, 24, 38),
-                WindowState = FormWindowState.Maximized 
+                WindowState = FormWindowState.Maximized
             };
 
             _loadingPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(18, 24, 38) };
-            
+
             _status = new Label {
                 Text = "Initialisation...",
                 Location = new Point(0, 200),
@@ -71,14 +71,14 @@ namespace ZeroCable
                 ForeColor = Color.FromArgb(0, 240, 255),
                 Font = new Font("Segoe UI", 16, FontStyle.Bold)
             };
-            
+
             _manualIpBox = new TextBox {
                 Location = new Point(250, 300),
                 Width = 200,
                 Font = new Font("Segoe UI", 12),
                 Visible = false
             };
-            
+
             _manualConnectBtn = new Button {
                 Text = "Connexion Manuelle",
                 Location = new Point(460, 298),
@@ -89,7 +89,7 @@ namespace ZeroCable
                 Font = new Font("Segoe UI", 10, FontStyle.Bold),
                 Visible = false
             };
-            
+
             _manualConnectBtn.Click += (s, e) => {
                 _isSearching = false;
                 string rawIp = _manualIpBox.Text.Trim();
@@ -223,7 +223,8 @@ namespace ZeroCable
                 if (text.Contains("[Terminé]")) brush = Brushes.LimeGreen;
                 else if (text.Contains("[En cours]")) brush = Brushes.Orange;
                 else if (text.Contains("[Erreur]")) brush = Brushes.Red;
-                else if (text.Contains("[Décompressé]")) brush = Brushes.Cyan;
+                else if (text.Contains("[Debug]")) brush = Brushes.Cyan;
+                else if (text.Contains("[Info]")) brush = Brushes.LightBlue;
 
                 e.Graphics.DrawString(text, e.Font, brush, e.Bounds);
                 e.DrawFocusRectangle();
@@ -233,7 +234,7 @@ namespace ZeroCable
             _downloadPanel.Controls.Add(closeDownloadBtn);
             _downloadPanel.Controls.Add(titleDownload);
             _downloadPanel.Controls.Add(_btnOpenFolder);
-            
+
             _form.Controls.Add(_downloadPanel);
             _downloadPanel.BringToFront();
 
@@ -244,7 +245,7 @@ namespace ZeroCable
                 try {
                     var env = await CoreWebView2Environment.CreateAsync(null, null);
                     await _web.EnsureCoreWebView2Async(env);
-                    
+
                     _web.CoreWebView2.Settings.AreDevToolsEnabled = false;
                     _web.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
                     _web.CoreWebView2.Settings.IsStatusBarEnabled = false;
@@ -266,15 +267,15 @@ namespace ZeroCable
                         }
                     };
 
-                    // ✅ INTERCEPTION DU CLIC SUR LE BOUTON DE TÉLÉCHARGEMENT
+                    // Interception du clic sur un lien de téléchargement
                     _web.CoreWebView2.NewWindowRequested += (sender, args) => {
                         args.Handled = true;
                         TriggerHttpDownload(args.Uri);
                     };
 
+                    // Interception des téléchargements directs (dossiers inclus)
                     _web.CoreWebView2.DownloadStarting += (sender, args) => {
-                        // Si un téléchargement direct se lance (sans NewWindowRequested)
-                        args.Cancel = true; 
+                        args.Cancel = true;
                         TriggerHttpDownload(args.DownloadOperation.Uri);
                     };
 
@@ -286,143 +287,126 @@ namespace ZeroCable
         }
 
         // ==========================================
-        // TÉLÉCHARGEMENT VIA HTTPCLIENT & DÉCOMPRESSION
+        // TÉLÉCHARGEMENT VIA HTTPCLIENT (fichiers ET dossiers ZIP)
         // ==========================================
         static async void TriggerHttpDownload(string url)
         {
-            string fileName = Path.GetFileName(Uri.UnescapeDataString(url));
-            if (string.IsNullOrEmpty(fileName) || !fileName.Contains(".")) 
+            AddDownloadMessage($"[Debug] URL = {url}");
+
+            // 1) Nom provisoire à partir du dernier segment de l'URL
+            string fileName = null;
+            try
             {
-                fileName = "Dossier_" + DateTime.Now.ToString("HHmmss") + ".zip";
+                var uri = new Uri(url);
+                string lastSegment = Path.GetFileName(uri.AbsolutePath);
+                if (!string.IsNullOrWhiteSpace(lastSegment))
+                    fileName = Uri.UnescapeDataString(lastSegment);
             }
-            // Si le nom du fichier est "download_zip" ou autre, on s'assure qu'il a l'extension .zip
-            if (!fileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) && url.Contains("download_zip"))
+            catch { }
+
+            // 2) Détecter un téléchargement de dossier (ZIP)
+            bool looksLikeFolder =
+                url.IndexOf("download_zip", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                url.IndexOf("folder",      StringComparison.OrdinalIgnoreCase) >= 0 ||
+                url.IndexOf("dossier",     StringComparison.OrdinalIgnoreCase) >= 0 ||
+                url.IndexOf("directory",   StringComparison.OrdinalIgnoreCase) >= 0 ||
+                url.IndexOf("zip",         StringComparison.OrdinalIgnoreCase) >= 0;
+
+            // 3) Nom par défaut si l'URL n'en fournit pas
+            if (string.IsNullOrWhiteSpace(fileName) || !fileName.Contains("."))
+            {
+                fileName = (looksLikeFolder ? "Dossier_" : "Fichier_")
+                           + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".zip";
+            }
+            else if (looksLikeFolder && !fileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
             {
                 fileName += ".zip";
             }
 
-            string fullPath = Path.Combine(_downloadFolder, fileName);
+            // 4) Nettoyage des caractères interdits Windows
+            foreach (char c in Path.GetInvalidFileNameChars())
+                fileName = fileName.Replace(c, '_');
 
+            string fullPath = Path.Combine(_downloadFolder, fileName);
             int index = -1;
+
             _form.BeginInvoke(new Action(() => {
                 index = _downloadList.Items.Add($"[0%] {fileName} (connexion...)");
                 _downloadList.TopIndex = _downloadList.Items.Count - 1;
+                if (!_isDownloadPanelOpen) ToggleDownloadPanel();
             }));
 
             try
             {
                 using (HttpClient client = new HttpClient())
                 {
-                    // Téléchargement asynchrone
+                    client.Timeout = TimeSpan.FromMinutes(30);
+
                     using (var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead))
                     {
                         response.EnsureSuccessStatusCode();
 
+                        // 5) Priorité au nom fourni par le serveur (Content-Disposition)
+                        var cd = response.Content.Headers.ContentDisposition;
+                        if (cd != null && !string.IsNullOrWhiteSpace(cd.FileName))
+                        {
+                            string serverName = cd.FileName.Trim('"');
+                            foreach (char c in Path.GetInvalidFileNameChars())
+                                serverName = serverName.Replace(c, '_');
+
+                            if (!string.IsNullOrWhiteSpace(serverName))
+                            {
+                                if (looksLikeFolder && !serverName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                                    serverName += ".zip";
+
+                                fileName = serverName;
+                                fullPath = Path.Combine(_downloadFolder, fileName);
+
+                                _form.BeginInvoke(new Action(() => {
+                                    if (index >= 0 && index < _downloadList.Items.Count)
+                                        _downloadList.Items[index] = $"[0%] {fileName}";
+                                }));
+                            }
+                        }
+
+                        // 6) Téléchargement avec progression
                         var totalBytes = response.Content.Headers.ContentLength ?? -1L;
                         var canReportProgress = totalBytes != -1;
 
                         using (var fileStream = new FileStream(fullPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                        using (var stream = await response.Content.ReadAsStreamAsync())
                         {
-                            using (var stream = await response.Content.ReadAsStreamAsync())
+                            byte[] buffer = new byte[8192];
+                            long totalRead = 0;
+                            int read;
+
+                            while ((read = await stream.ReadAsync(buffer, 0, buffer.Length)) > 0)
                             {
-                                byte[] buffer = new byte[8192];
-                                long totalRead = 0;
-                                int read;
+                                await fileStream.WriteAsync(buffer, 0, read);
+                                totalRead += read;
 
-                                while ((read = await stream.ReadAsync(buffer, 0, buffer.Length)) > 0)
+                                if (canReportProgress)
                                 {
-                                    await fileStream.WriteAsync(buffer, 0, read);
-                                    totalRead += read;
-
-                                    if (canReportProgress)
-                                    {
-                                        decimal percentage = ((decimal)totalRead / (decimal)totalBytes) * 100m;
-                                        int progress = (int)percentage;
-                                        
-                                        _form.BeginInvoke(new Action(() => {
-                                            if (index >= 0 && index < _downloadList.Items.Count) {
-                                                _downloadList.Items[index] = $"[{progress}%] {fileName}";
-                                                _downloadList.Invalidate();
-                                            }
-                                        }));
-                                    }
+                                    int progress = (int)((decimal)totalRead / (decimal)totalBytes * 100m);
+                                    _form.BeginInvoke(new Action(() => {
+                                        if (index >= 0 && index < _downloadList.Items.Count) {
+                                            _downloadList.Items[index] = $"[{progress}%] {fileName}";
+                                            _downloadList.Invalidate();
+                                        }
+                                    }));
                                 }
                             }
                         }
                     }
                 }
 
-                // Fin du téléchargement
+                // 7) Terminé : le ZIP reste intact dans _downloadFolder
                 _form.BeginInvoke(new Action(() => {
                     if (index >= 0 && index < _downloadList.Items.Count) {
                         _downloadList.Items[index] = $"[Terminé] {fileName}";
                         _downloadList.Invalidate();
                     }
                 }));
-
-                // ✅ DÉCOMPRESSION AUTOMATIQUE
-                if (fileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                {
-                    _form.BeginInvoke(new Action(() => {
-                        if (index >= 0 && index < _downloadList.Items.Count) {
-                            _downloadList.Items[index] = $"[Décompression...] {fileName}";
-                            _downloadList.Invalidate();
-                        }
-                    }));
-
-                    Task.Run(async () =>
-                    {
-                        string extractPath = Path.Combine(
-                            Path.GetDirectoryName(fullPath), 
-                            Path.GetFileNameWithoutExtension(fullPath)
-                        );
-
-                        if (Directory.Exists(extractPath))
-                            extractPath += "_" + DateTime.Now.ToString("HHmmss");
-
-                        int attempts = 0;
-                        bool success = false;
-                        string errorMsg = "";
-
-                        // Attente active que le fichier soit 100% libre (max 30 secondes)
-                        while (attempts < 60 && !success)
-                        {
-                            try
-                            {
-                                if (File.Exists(fullPath))
-                                {
-                                    using (FileStream fs = File.Open(fullPath, FileMode.Open, FileAccess.Read, FileShare.None))
-                                    {
-                                        fs.Close();
-                                    }
-
-                                    System.IO.Compression.ZipFile.ExtractToDirectory(fullPath, extractPath);
-                                    File.Delete(fullPath);
-                                    success = true;
-                                }
-                            }
-                            catch (IOException) { /* Fichier verrouillé, on attend */ }
-                            catch (Exception ex) { errorMsg = ex.Message; break; }
-
-                            attempts++;
-                            if (!success) await Task.Delay(500);
-                        }
-
-                        _form.BeginInvoke(new Action(() => {
-                            if (success) {
-                                if (index >= 0 && index < _downloadList.Items.Count) {
-                                    _downloadList.Items[index] = $"[Décompressé] {Path.GetFileName(extractPath)}";
-                                    _downloadList.Invalidate();
-                                }
-                            } else {
-                                if (index >= 0 && index < _downloadList.Items.Count) {
-                                    _downloadList.Items[index] = $"[Erreur] Décompression impossible : {errorMsg}";
-                                    _downloadList.Invalidate();
-                                }
-                            }
-                        }));
-                    });
-                }
             }
             catch (Exception ex)
             {
@@ -433,6 +417,18 @@ namespace ZeroCable
                     }
                 }));
             }
+        }
+
+        // ==========================================
+        // HELPER : ajouter un message dans la liste
+        // ==========================================
+        static void AddDownloadMessage(string msg)
+        {
+            _form.BeginInvoke(new Action(() => {
+                _downloadList.Items.Add(msg);
+                _downloadList.TopIndex = _downloadList.Items.Count - 1;
+                _downloadList.Invalidate();
+            }));
         }
 
         static void ToggleDownloadPanel()
@@ -499,7 +495,7 @@ namespace ZeroCable
             if (!ips.Contains(ip))
             {
                 ips.Add(ip);
-                if (ips.Count > 15) ips.RemoveAt(0); 
+                if (ips.Count > 15) ips.RemoveAt(0);
                 File.WriteAllLines(_configFile, ips);
             }
         }
@@ -514,8 +510,8 @@ namespace ZeroCable
                     try
                     {
                         string wifiName = GetCurrentWifiName();
-                        _form.BeginInvoke(new Action(() => { 
-                            _status.Text = $"WiFi: {wifiName} | Recherche du téléphone..."; 
+                        _form.BeginInvoke(new Action(() => {
+                            _status.Text = $"WiFi: {wifiName} | Recherche du téléphone...";
                             _status.ForeColor = Color.Orange;
                         }));
 
@@ -582,7 +578,7 @@ namespace ZeroCable
 
                         if (found && foundIp != null) {
                             _isSearching = false;
-                            SaveIpToMemory(foundIp); 
+                            SaveIpToMemory(foundIp);
                             LoadPage(foundIp);
                         } else if (_isSearching) {
                             _form.BeginInvoke(new Action(() => {
@@ -592,9 +588,9 @@ namespace ZeroCable
                                 _manualConnectBtn.Visible = true;
                             }));
                         }
-                    } 
+                    }
                     catch { }
-                    if (_isSearching) Thread.Sleep(2000); 
+                    if (_isSearching) Thread.Sleep(2000);
                 }
             }) { IsBackground = true }.Start();
         }
@@ -625,13 +621,13 @@ namespace ZeroCable
                 _status.ForeColor = Color.LimeGreen;
                 _manualIpBox.Visible = false;
                 _manualConnectBtn.Visible = false;
-                
+
                 string url = $"http://{ip}:8080/";
                 _form.Text = "ZeroCable - " + ip;
-                
+
                 try {
                     if (_web != null && _web.CoreWebView2 != null) {
-                        _web.CoreWebView2.Navigate(url); 
+                        _web.CoreWebView2.Navigate(url);
                     } else {
                         int retries = 0;
                         Task.Run(async () => {
