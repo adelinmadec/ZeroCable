@@ -151,7 +151,7 @@ namespace ZeroCable
             _floatBtn.MouseUp += (s, e) => {
                 if (e.Button == MouseButtons.Left) {
                     if (!_isDragging && (DateTime.Now - _mouseDownTime).TotalMilliseconds < 300) {
-                        // Au lieu d'ouvrir le dossier Windows, on ouvre le panneau des téléchargements
+                        // Ouvre le panneau des téléchargements
                         ToggleDownloadPanel();
                     }
                     _isDragging = false;
@@ -159,7 +159,7 @@ namespace ZeroCable
             };
 
             // ==========================================
-            // PANNEAU DES TÉLÉCHARGEMENTS (Style Chrome)
+            // PANNEAU DES TÉLÉCHARGEMENTS
             // ==========================================
             _downloadPanel = new Panel {
                 Size = new Size(400, 300),
@@ -204,7 +204,6 @@ namespace ZeroCable
             _downloadPanel.Controls.Add(closeDownloadBtn);
             _downloadPanel.Controls.Add(titleDownload);
             
-            // On l'ajoute au formulaire principal (et non au WebView pour qu'il puisse être au-dessus)
             _form.Controls.Add(_downloadPanel);
             _downloadPanel.BringToFront();
 
@@ -245,14 +244,20 @@ namespace ZeroCable
                         string fileName = Path.GetFileName(args.ResultFilePath);
 
                         // Ajouter à la liste visuelle
-                        int index = _downloadList.Items.Add($"[En cours] {fileName} - 0%");
-                        _downloadList.TopIndex = _downloadList.Items.Count - 1;
+                        int index = -1;
+                        _form.BeginInvoke(new Action(() => {
+                            index = _downloadList.Items.Add($"[En cours] {fileName} - 0%");
+                            _downloadList.TopIndex = _downloadList.Items.Count - 1;
+                        }));
 
                         downloadOperation.BytesReceivedChanged += (s3, e3) => {
                             if (downloadOperation.TotalBytesToReceive > 0) {
-                                long progress = (downloadOperation.BytesReceived * 100) / downloadOperation.TotalBytesToReceive;
+                                // ✅ Correction de l'erreur de compilation ici
+                                double percentage = ((double)downloadOperation.BytesReceived / downloadOperation.TotalBytesToReceive) * 100.0;
+                                int progress = (int)percentage;
+                                
                                 _form.BeginInvoke(new Action(() => {
-                                    if (index < _downloadList.Items.Count) {
+                                    if (index >= 0 && index < _downloadList.Items.Count) {
                                         _downloadList.Items[index] = $"[{progress}%] {fileName}";
                                     }
                                 }));
@@ -263,7 +268,7 @@ namespace ZeroCable
                         {
                             if (downloadOperation.State == CoreWebView2DownloadState.Completed) {
                                 _form.BeginInvoke(new Action(() => {
-                                    if (index < _downloadList.Items.Count) {
+                                    if (index >= 0 && index < _downloadList.Items.Count) {
                                         _downloadList.Items[index] = $"[Terminé] {fileName}";
                                     }
                                 }));
@@ -304,9 +309,10 @@ namespace ZeroCable
                                         catch (IOException) { }
                                         catch (Exception ex)
                                         {
-                                            string safeMsg = System.Text.Json.JsonSerializer.Serialize(ex.Message);
                                             _form.BeginInvoke(new Action(() => {
-                                                _downloadList.Items.Add($"[Erreur] {fileName} - {ex.Message}");
+                                                if (index >= 0 && index < _downloadList.Items.Count) {
+                                                    _downloadList.Items[index] = $"[Erreur] {fileName} - {ex.Message}";
+                                                }
                                             }));
                                             return;
                                         }
@@ -318,7 +324,7 @@ namespace ZeroCable
                                     if (success)
                                     {
                                         _form.BeginInvoke(new Action(() => {
-                                            if (index < _downloadList.Items.Count) {
+                                            if (index >= 0 && index < _downloadList.Items.Count) {
                                                 _downloadList.Items[index] = $"[Décompressé] {fileName}";
                                             }
                                         }));
@@ -327,7 +333,7 @@ namespace ZeroCable
                             }
                             else if (downloadOperation.State == CoreWebView2DownloadState.Interrupted) {
                                 _form.BeginInvoke(new Action(() => {
-                                    if (index < _downloadList.Items.Count) {
+                                    if (index >= 0 && index < _downloadList.Items.Count) {
                                         _downloadList.Items[index] = $"[Annulé] {fileName}";
                                     }
                                 }));
