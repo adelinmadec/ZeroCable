@@ -24,6 +24,7 @@ namespace ZeroCable
         static Panel _loadingPanel;
         static TextBox _manualIpBox;
         static Button _manualConnectBtn;
+        static int _connectedPort = 8080;
 
         static volatile bool _isSearching = false;
         static string _configFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZeroCable_IPs.txt");
@@ -74,34 +75,44 @@ namespace ZeroCable
             };
 
             _manualIpBox = new TextBox {
-                Location = new Point(250, 300),
-                Width = 200,
+                Location = new Point(190, 300),
+                Width = 300,
                 Font = new Font("Segoe UI", 12),
+                PlaceholderText = "Adresse du téléphone : 192.168.1.10:8080",
                 Visible = false
             };
 
             _manualConnectBtn = new Button {
-                Text = "Connexion Manuelle",
-                Location = new Point(460, 298),
+                Text = "Se connecter",
+                Location = new Point(500, 298),
                 Width = 150,
-                Height = 30,
+                Height = 34,
                 BackColor = Color.Orange,
                 ForeColor = Color.Black,
                 Font = new Font("Segoe UI", 10, FontStyle.Bold),
                 Visible = false
             };
 
-            _manualConnectBtn.Click += (s, e) => {
-                _isSearching = false;
-                string rawIp = _manualIpBox.Text.Trim();
-                if (string.IsNullOrEmpty(rawIp)) return;
+            _manualConnectBtn.Click += async (s, e) => {
+                string rawAddress = _manualIpBox.Text.Trim();
+                if (!TryParseServerAddress(rawAddress, out string host, out int port)) {
+                    MessageBox.Show("Adresse invalide. Exemple : 192.168.1.10:8080", "ZeroCable", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
 
-                if (!rawIp.Contains("://")) rawIp = "http://" + rawIp;
-                if (Uri.TryCreate(rawIp, UriKind.Absolute, out var uri)) {
-                    SaveIpToMemory(uri.Host);
-                    LoadPage(uri.Host);
+                _isSearching = false;
+                _manualConnectBtn.Enabled = false;
+                _status.Text = $"Vérification de {host}:{port}...";
+                _status.ForeColor = Color.Orange;
+                bool available = await Task.Run(() => CheckIp(host, port));
+                _manualConnectBtn.Enabled = true;
+                if (available) {
+                    SaveIpToMemory(host, port);
+                    LoadPage(host, port);
                 } else {
-                    MessageBox.Show("Adresse IP invalide.", "Erreur", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    _status.Text = "Téléphone introuvable. Vérifiez le Wi-Fi et l'adresse."; 
+                    _status.ForeColor = Color.OrangeRed;
+                    MessageBox.Show("Impossible de joindre ZeroCable sur cette adresse. Vérifiez que le partage est démarré et que le PC et le téléphone sont sur le même réseau.", "Connexion impossible", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             };
 
@@ -295,8 +306,10 @@ namespace ZeroCable
                         } else {
                             _loadingPanel.Visible = true;
                             _web.Visible = false;
-                            _status.Text = $"Erreur : {b.WebErrorStatus}";
+                            _status.Text = $"Connexion interrompue : {b.WebErrorStatus}. Vérifiez le téléphone ou réessayez.";
                             _status.ForeColor = Color.Red;
+                            _manualIpBox.Visible = true;
+                            _manualConnectBtn.Visible = true;
                         }
                     };
 
@@ -624,27 +637,43 @@ namespace ZeroCable
 
         static List<string> LoadKnownIps()
         {
-            List<string> ips = new List<string>();
-            if (File.Exists(_configFile))
-            {
-                foreach (string line in File.ReadAllLines(_configFile))
-                {
-                    if (!string.IsNullOrWhiteSpace(line) && !ips.Contains(line.Trim()))
-                        ips.Add(line.Trim());
-                }
-            }
-            return ips;
+            try {
+                if (!File.Exists(_configFile)) return new List<string>();
+                return new List<string>(File.ReadAllLines(_configFile));
+            } catch { return new List<string>(); }
         }
 
-        static void SaveIpToMemory(string ip)
+        static void SaveIpToMemory(string host, int port)
         {
-            List<string> ips = LoadKnownIps();
-            if (!ips.Contains(ip))
-            {
-                ips.Add(ip);
-                if (ips.Count > 15) ips.RemoveAt(0);
-                File.WriteAllLines(_configFile, ips);
-            }
+            try {
+                List<string> entries = LoadKnownIps();
+                string entry = host + ":" + port;
+                entries.RemoveAll(x => string.Equals(x.Trim(), entry, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(x.Trim(), host, StringComparison.OrdinalIgnoreCase));
+                entries.Add(entry);
+                while (entries.Count > 15) entries.RemoveAt(0);
+                Directory.CreateDirectory(Path.GetDirectoryName(_configFile));
+                File.WriteAllLines(_configFile, entries);
+            } catch { }
+        }
+
+        static bool TryParseServerAddress(string input, out string host, out int port)
+        {
+            host = null;
+            port = 8080;
+            if (string.IsNullOrWhiteSpace(input)) return false;
+            string value = input.Trim();
+            if (!value.Contains("://")) value = "http://" + value;
+
+            if (!Uri.TryCreate(value, UriKind.Absolute, out Uri uri)) return false;
+            if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) return false;
+            if (string.IsNullOrWhiteSpace(uri.Host) || uri.UserInfo.Length > 0) return false;
+            if (uri.AbsolutePath != "/" && uri.AbsolutePath != "") return false;
+            if (!string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment)) return false;
+
+            host = uri.Host;
+            port = uri.IsDefaultPort ? (uri.Scheme == Uri.UriSchemeHttps ? 443 : 8080) : uri.Port;
+            return port > 0 && port <= 65535;
         }
 
         static void StartAutoDiscovery()
@@ -654,141 +683,160 @@ namespace ZeroCable
 
             new Thread(() => {
                 while (_isSearching) {
-                    try
-                    {
+                    try {
                         string wifiName = GetCurrentWifiName();
                         _form.BeginInvoke(new Action(() => {
-                            _status.Text = $"WiFi: {wifiName} | Recherche du téléphone...";
+                            _status.Text = $"Réseau : {wifiName} | Recherche de ZeroCable...";
                             _status.ForeColor = Color.Orange;
+                            _manualIpBox.Visible = false;
+                            _manualConnectBtn.Visible = false;
                         }));
 
-                        bool found = false;
-                        string foundIp = null;
+                        string foundHost = null;
+                        int foundPort = 8080;
 
-                        foreach (string knownIp in LoadKnownIps())
-                        {
+                        foreach (string entry in LoadKnownIps()) {
                             if (!_isSearching) break;
-                            if (CheckIp(knownIp)) {
-                                found = true; foundIp = knownIp; break;
+                            if (!TryParseServerAddress(entry, out string host, out int port)) {
+                                host = entry.Trim();
+                                port = 8080;
+                            }
+                            if (!string.IsNullOrWhiteSpace(host) && CheckIp(host, port)) {
+                                foundHost = host; foundPort = port; break;
                             }
                         }
 
-                        if (!found && _isSearching)
-                        {
-                            string[] magicIps = new string[] {
-                                "192.168.43.1", "192.168.43.2", "192.168.43.100",
-                                "10.0.0.1", "10.0.0.2", "10.0.0.10",
-                                "10.130.62.1", "10.130.62.2", "10.130.62.100",
-                                "172.20.10.1", "172.20.10.2",
-                                "192.168.42.1", "192.168.42.129"
-                            };
+                        string[] commonHosts = {
+                            "192.168.43.1", "192.168.43.2", "192.168.43.100",
+                            "10.0.0.1", "10.0.0.2", "10.0.0.10",
+                            "10.130.62.1", "10.130.62.2", "10.130.62.100",
+                            "172.20.10.1", "172.20.10.2", "192.168.42.1", "192.168.42.129"
+                        };
 
-                            foreach (string magicIp in magicIps)
-                            {
+                        if (foundHost == null && _isSearching) {
+                            foreach (string candidate in commonHosts) {
                                 if (!_isSearching) break;
-                                if (CheckIp(magicIp)) {
-                                    found = true; foundIp = magicIp; break;
-                                }
+                                if (CheckIp(candidate, 8080)) { foundHost = candidate; break; }
                             }
                         }
 
-                        if (!found && _isSearching)
-                        {
-                            string localIp = "";
+                        // Scanner chaque réseau IPv4 privé actif, pas seulement la première interface.
+                        if (foundHost == null && _isSearching) {
+                            var networks = new List<string>();
                             foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces()) {
-                                if (ni.OperationalStatus == OperationalStatus.Up && ni.NetworkInterfaceType != NetworkInterfaceType.Loopback) {
-                                    foreach (UnicastIPAddressInformation ip in ni.GetIPProperties().UnicastAddresses) {
-                                        if (ip.Address.AddressFamily == AddressFamily.InterNetwork) {
-                                            localIp = ip.Address.ToString(); break;
-                                        }
+                                if (ni.OperationalStatus != OperationalStatus.Up ||
+                                    ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                                try {
+                                    foreach (UnicastIPAddressInformation info in ni.GetIPProperties().UnicastAddresses) {
+                                        IPAddress address = info.Address;
+                                        if (address.AddressFamily != AddressFamily.InterNetwork) continue;
+                                        byte[] b = address.GetAddressBytes();
+                                        bool privateAddress = b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 192 && b[1] == 168);
+                                        if (!privateAddress || b[3] == 0 || b[3] == 255) continue;
+                                        string prefix = $"{b[0]}.{b[1]}.{b[2]}";
+                                        if (!networks.Contains(prefix)) networks.Add(prefix);
                                     }
-                                }
-                                if (!string.IsNullOrEmpty(localIp)) break;
+                                } catch { }
                             }
 
-                            if (!string.IsNullOrEmpty(localIp))
-                            {
-                                string subnet = localIp.Substring(0, localIp.LastIndexOf('.'));
-                                Parallel.For(1, 255, new ParallelOptions { MaxDegreeOfParallelism = 50 }, (i, state) => {
-                                    if (!_isSearching) { state.Stop(); return; }
-                                    if (!found) {
-                                        string testIp = subnet + "." + i;
-                                        if (CheckIp(testIp)) {
-                                            lock (typeof(Program)) {
-                                                if (!found) { found = true; foundIp = testIp; state.Stop(); }
-                                            }
+                            foreach (string subnet in networks) {
+                                if (!_isSearching || foundHost != null) break;
+                                Parallel.For(1, 255, new ParallelOptions { MaxDegreeOfParallelism = 40 }, (i, state) => {
+                                    if (!_isSearching || foundHost != null) { state.Stop(); return; }
+                                    string candidate = subnet + "." + i;
+                                    if (CheckIp(candidate, 8080)) {
+                                        lock (typeof(Program)) {
+                                            if (foundHost == null) { foundHost = candidate; foundPort = 8080; }
                                         }
+                                        state.Stop();
                                     }
                                 });
                             }
                         }
 
-                        if (found && foundIp != null) {
+                        if (foundHost != null && _isSearching) {
                             _isSearching = false;
-                            SaveIpToMemory(foundIp);
-                            LoadPage(foundIp);
-                        } else if (_isSearching) {
+                            SaveIpToMemory(foundHost, foundPort);
+                            LoadPage(foundHost, foundPort);
+                            return;
+                        }
+
+                        if (_isSearching) {
                             _form.BeginInvoke(new Action(() => {
-                                _status.Text = $"WiFi: {wifiName} | Entrez l'IP manuellement :";
-                                _status.ForeColor = Color.Red;
+                                _status.Text = $"Réseau : {wifiName} | Téléphone non détecté";
+                                _status.ForeColor = Color.OrangeRed;
                                 _manualIpBox.Visible = true;
                                 _manualConnectBtn.Visible = true;
                             }));
+                            // Une seule recherche automatique par lancement : l'utilisateur peut relancer ou saisir l'adresse.
+                            _isSearching = false;
                         }
+                    } catch (Exception ex) {
+                        try {
+                            _form.BeginInvoke(new Action(() => {
+                                _status.Text = "Recherche réseau impossible : " + ex.Message;
+                                _manualIpBox.Visible = true;
+                                _manualConnectBtn.Visible = true;
+                            }));
+                        } catch { }
+                        _isSearching = false;
                     }
-                    catch { }
-                    if (_isSearching) Thread.Sleep(2000);
                 }
             }) { IsBackground = true }.Start();
         }
 
-        static bool CheckIp(string ip) {
-            if (!_isSearching) return false;
+        static bool CheckIp(string host, int port)
+        {
             try {
-                using (TcpClient client = new TcpClient()) {
-                    var result = client.BeginConnect(ip, 8080, null, null);
-                    var success = result.AsyncWaitHandle.WaitOne(250);
-                    if (success && client.Connected) {
-                        client.EndConnect(result);
-                        return true;
+                using (var client = new HttpClient()) {
+                    client.Timeout = TimeSpan.FromMilliseconds(900);
+                    client.DefaultRequestHeaders.ConnectionClose = true;
+                    using (var response = client.GetAsync($"http://{host}:{port}/ping").GetAwaiter().GetResult()) {
+                        if (!response.IsSuccessStatusCode) return false;
+                        string body = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                        return string.Equals(body.Trim(), "pong", StringComparison.OrdinalIgnoreCase);
                     }
                 }
-            } catch { }
-            return false;
+            } catch { return false; }
         }
 
-        static void LoadPage(string ip)
+        static void LoadPage(string host, int port)
         {
             _isSearching = false;
             if (_form == null || _form.IsDisposed) return;
 
+            _connectedPort = port;
             _form.BeginInvoke(new Action(() => {
                 string wifiName = GetCurrentWifiName();
-                _status.Text = $"Connecté sur {wifiName} ({ip}) ! Chargement...";
+                _status.Text = $"Téléphone détecté sur {wifiName} — {host}:{port}";
                 _status.ForeColor = Color.LimeGreen;
                 _manualIpBox.Visible = false;
                 _manualConnectBtn.Visible = false;
 
-                string url = $"http://{ip}:8080/";
-                _form.Text = "ZeroCable - " + ip;
-
+                string url = $"http://{host}:{port}/";
+                _form.Text = "ZeroCable — " + host;
                 try {
                     if (_web != null && _web.CoreWebView2 != null) {
                         _web.CoreWebView2.Navigate(url);
                     } else {
-                        int retries = 0;
                         Task.Run(async () => {
-                            while (retries < 10 && (_web == null || _web.CoreWebView2 == null)) {
+                            for (int retries = 0; retries < 20 && (_web == null || _web.CoreWebView2 == null); retries++)
                                 await Task.Delay(500);
-                                retries++;
-                            }
-                            if (_web?.CoreWebView2 != null) {
+                            if (_web?.CoreWebView2 != null && !_form.IsDisposed)
                                 _form.BeginInvoke(new Action(() => _web.CoreWebView2.Navigate(url)));
-                            }
+                            else if (!_form.IsDisposed)
+                                _form.BeginInvoke(new Action(() => {
+                                    _status.Text = "WebView2 ne répond pas. Redémarrez ZeroCable.";
+                                    _status.ForeColor = Color.OrangeRed;
+                                    _manualIpBox.Visible = true;
+                                    _manualConnectBtn.Visible = true;
+                                }));
                         });
                     }
                 } catch (Exception ex) {
-                    _status.Text = "Erreur : " + ex.Message;
+                    _status.Text = "Erreur de navigation : " + ex.Message;
+                    _manualIpBox.Visible = true;
+                    _manualConnectBtn.Visible = true;
                 }
             }));
         }
