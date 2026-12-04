@@ -24,6 +24,7 @@ namespace ZeroCable
         static Panel _loadingPanel;
         static TextBox _manualIpBox;
         static Button _manualConnectBtn;
+        static Button _retryBtn;
         static int _connectedPort = 8080;
 
         static volatile bool _isSearching = false;
@@ -93,6 +94,25 @@ namespace ZeroCable
                 Visible = false
             };
 
+            _retryBtn = new Button {
+                Text = "↻  Relancer la recherche automatique",
+                Location = new Point(190, 345),
+                Width = 460,
+                Height = 38,
+                BackColor = Color.FromArgb(35, 55, 78),
+                ForeColor = Color.White,
+                FlatStyle = FlatStyle.Flat,
+                Font = new Font("Segoe UI", 10, FontStyle.Bold),
+                Visible = false
+            };
+            _retryBtn.FlatAppearance.BorderColor = Color.FromArgb(0, 190, 220);
+            _retryBtn.Click += (s, e) => {
+                _retryBtn.Visible = false;
+                _manualIpBox.Visible = false;
+                _manualConnectBtn.Visible = false;
+                StartAutoDiscovery();
+            };
+
             _manualConnectBtn.Click += async (s, e) => {
                 string rawAddress = _manualIpBox.Text.Trim();
                 if (!TryParseServerAddress(rawAddress, out string host, out int port)) {
@@ -119,6 +139,7 @@ namespace ZeroCable
             _loadingPanel.Controls.Add(_status);
             _loadingPanel.Controls.Add(_manualIpBox);
             _loadingPanel.Controls.Add(_manualConnectBtn);
+            _loadingPanel.Controls.Add(_retryBtn);
             _form.Controls.Add(_loadingPanel);
             _loadingPanel.BringToFront();
 
@@ -310,6 +331,7 @@ namespace ZeroCable
                             _status.ForeColor = Color.Red;
                             _manualIpBox.Visible = true;
                             _manualConnectBtn.Visible = true;
+                            _retryBtn.Visible = true;
                         }
                     };
 
@@ -666,7 +688,7 @@ namespace ZeroCable
             if (!value.Contains("://")) value = "http://" + value;
 
             if (!Uri.TryCreate(value, UriKind.Absolute, out Uri uri)) return false;
-            if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) return false;
+            if (uri.Scheme != Uri.UriSchemeHttp) return false;
             if (string.IsNullOrWhiteSpace(uri.Host) || uri.UserInfo.Length > 0) return false;
             if (uri.AbsolutePath != "/" && uri.AbsolutePath != "") return false;
             if (!string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment)) return false;
@@ -767,6 +789,7 @@ namespace ZeroCable
                                 _status.ForeColor = Color.OrangeRed;
                                 _manualIpBox.Visible = true;
                                 _manualConnectBtn.Visible = true;
+                                _retryBtn.Visible = true;
                             }));
                             // Une seule recherche automatique par lancement : l'utilisateur peut relancer ou saisir l'adresse.
                             _isSearching = false;
@@ -777,6 +800,7 @@ namespace ZeroCable
                                 _status.Text = "Recherche réseau impossible : " + ex.Message;
                                 _manualIpBox.Visible = true;
                                 _manualConnectBtn.Visible = true;
+                                _retryBtn.Visible = true;
                             }));
                         } catch { }
                         _isSearching = false;
@@ -812,6 +836,7 @@ namespace ZeroCable
                 _status.ForeColor = Color.LimeGreen;
                 _manualIpBox.Visible = false;
                 _manualConnectBtn.Visible = false;
+                _retryBtn.Visible = false;
 
                 string url = $"http://{host}:{port}/";
                 _form.Text = "ZeroCable — " + host;
