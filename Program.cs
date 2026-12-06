@@ -52,6 +52,8 @@ namespace ZeroCable
         static UdpClient _udpListener;
         static volatile bool _registrationRunning = false;
         static int _connectionClaimed = 0;
+        // Vrai uniquement après le chargement réussi de la page du téléphone.
+        static volatile bool _phonePageConnected = false;
 
         [STAThread]
         static void Main()
@@ -426,38 +428,42 @@ namespace ZeroCable
 
             void KeepPairingUiOnTop()
             {
-                if (_loadingPanel == null || _loadingPanel.IsDisposed) return;
+                if (_loadingPanel == null || _loadingPanel.IsDisposed || _phonePageConnected) return;
                 _loadingPanel.Visible = true;
                 _loadingPanel.BringToFront();
-                _qrPanel.Visible = true;
-                _qrPanel.BringToFront();
-                _manualIpBox.BringToFront();
-                _manualConnectBtn.BringToFront();
-            }
-            _loadingPanel.Resize += (s, e) =>
-            {
-                LayoutPairingControls();
-                KeepPairingUiOnTop();
-            _form.Shown += (s, e) =>
-            {
-                // Régénère le QR une fois la fenêtre réellement affichée :
-                // l'adresse Wi-Fi est alors disponible et l'image n'est pas perdue au premier rendu.
-                SetupPcQr();
-                LayoutPairingControls();
                 _qrPanel.Visible = true;
                 _qrPicture.Visible = true;
                 _qrInfo.Visible = true;
                 _qrPanel.BringToFront();
+                _manualIpBox.Visible = true;
+                _manualConnectBtn.Visible = true;
+                _manualIpBox.BringToFront();
+                _manualConnectBtn.BringToFront();
+            }
+
+            _loadingPanel.Resize += (s, e) =>
+            {
+                LayoutPairingControls();
+                KeepPairingUiOnTop();
+            };
+
+            _form.Shown += (s, e) =>
+            {
+                // Le QR est régénéré après l'affichage de la fenêtre, puis
+                // les deux méthodes de connexion restent proposées ensemble.
+                SetupPcQr();
+                LayoutPairingControls();
+                KeepPairingUiOnTop();
                 _qrPicture.Refresh();
                 _qrPanel.Refresh();
             };
-            };
-            _form.Shown += (s, e) => KeepPairingUiOnTop();
+
             _form.Resize += (s, e) =>
             {
                 if (_form.WindowState != FormWindowState.Minimized)
                     KeepPairingUiOnTop();
             };
+
             KeepPairingUiOnTop();
 
             // ==========================================
@@ -633,18 +639,27 @@ namespace ZeroCable
 
                     _web.CoreWebView2.NavigationCompleted += (a, b) => {
                         if (b.IsSuccess) {
+                            // On masque les options de jumelage uniquement après
+                            // confirmation réelle : la page du téléphone est chargée.
+                            _phonePageConnected = true;
                             _loadingPanel.Visible = false;
                             _web.Visible = true;
                             _floatBtn.Visible = true;
                             _floatBtn.BringToFront();
                         } else {
+                            // L'adresse détectée n'est pas encore validée :
+                            // garder QR + saisie manuelle disponibles.
+                            _phonePageConnected = false;
                             _loadingPanel.Visible = true;
                             _web.Visible = false;
-                            _status.Text = $"Connexion interrompue : {b.WebErrorStatus}. Vérifiez le téléphone ou réessayez.";
+                            _status.Text = $"Connexion interrompue : {b.WebErrorStatus}. Scannez le QR ou saisissez l'adresse IP.";
                             _status.ForeColor = Color.Red;
+                            _qrPanel.Visible = true;
                             _manualIpBox.Visible = true;
                             _manualConnectBtn.Visible = true;
                             _retryBtn.Visible = true;
+                            _loadingPanel.BringToFront();
+                            _qrPanel.BringToFront();
                         }
                     };
 
@@ -1145,12 +1160,17 @@ namespace ZeroCable
             _connectedPort = port;
             _form.BeginInvoke(new Action(() => {
                 string wifiName = GetCurrentWifiName();
-                _status.Text = $"Téléphone détecté sur {wifiName} — {host}:{port}";
-                _status.ForeColor = Color.LimeGreen;
-                _manualIpBox.Visible = false;
-                _manualConnectBtn.Visible = false;
+                _status.Text = $"Adresse détectée : {host}:{port} — vérification de la connexion…";
+                _status.ForeColor = Color.Orange;
+                // La détection seule ne confirme pas que le téléphone est accessible.
+                // Ne jamais retirer le QR ni la saisie IP avant le chargement réussi.
+                _phonePageConnected = false;
+                _loadingPanel.Visible = true;
+                _web.Visible = false;
+                _qrPanel.Visible = true;
+                _manualIpBox.Visible = true;
+                _manualConnectBtn.Visible = true;
                 _retryBtn.Visible = false;
-                if (_qrPanel != null) _qrPanel.Visible = false;
                 if (_qrFallbackTimer != null) _qrFallbackTimer.Stop();
                 Interlocked.Exchange(ref _connectionClaimed, 1);
 
