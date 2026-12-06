@@ -399,6 +399,25 @@ namespace ZeroCable
             _qrPanel.Controls.Add(_qrInfo);
             _loadingPanel.Controls.Add(_qrPanel);
 
+            // Recalcule les positions après maximisation/redimensionnement :
+            // le champ IP, le bouton et le QR restent centrés et visibles.
+            void LayoutPairingControls()
+            {
+                int centerX = _loadingPanel.ClientSize.Width / 2;
+                _status.Left = 20;
+                _status.Width = Math.Max(300, _loadingPanel.ClientSize.Width - 40);
+                _manualIpBox.Left = centerX - 230;
+                _manualConnectBtn.Left = centerX + 80;
+                _retryBtn.Left = centerX - 230;
+                _qrPanel.Left = centerX - (_qrPanel.Width / 2);
+                _qrPanel.Top = _manualIpBox.Bottom + 18;
+            }
+            _loadingPanel.Resize += (s, e) => LayoutPairingControls();
+            LayoutPairingControls();
+            _qrPanel.BringToFront();
+            _manualIpBox.BringToFront();
+            _manualConnectBtn.BringToFront();
+
             _web = new WebView2 { Dock = DockStyle.Fill, Visible = false };
             _form.Controls.Add(_web);
 
