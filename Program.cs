@@ -14,6 +14,7 @@ using System.Collections.Generic;
 using System.Net.Http;
 using System.IO.Compression;
 using System.Text;
+using System.Linq;
 using QRCoder;
 
 namespace ZeroCable
