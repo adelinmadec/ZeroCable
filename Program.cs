@@ -309,27 +309,27 @@ namespace ZeroCable
             };
 
             _manualIpBox = new TextBox {
-                Location = new Point(190, 300),
+                Location = new Point(Math.Max(20, (_form.ClientSize.Width - 460) / 2), 285),
                 Width = 300,
                 Font = new Font("Segoe UI", 12),
-                PlaceholderText = "Adresse du téléphone : 192.168.1.10:8080",
-                Visible = false
+                PlaceholderText = "IP du téléphone : 192.168.1.10:8080",
+                Visible = true
             };
 
             _manualConnectBtn = new Button {
                 Text = "Se connecter",
-                Location = new Point(500, 298),
+                Location = new Point(Math.Max(20, (_form.ClientSize.Width - 460) / 2) + 310, 283),
                 Width = 150,
                 Height = 34,
                 BackColor = Color.Orange,
                 ForeColor = Color.Black,
                 Font = new Font("Segoe UI", 10, FontStyle.Bold),
-                Visible = false
+                Visible = true
             };
 
             _retryBtn = new Button {
                 Text = "↻  Relancer la recherche automatique",
-                Location = new Point(190, 345),
+                Location = new Point(Math.Max(20, (_form.ClientSize.Width - 460) / 2), 330),
                 Width = 460,
                 Height = 38,
                 BackColor = Color.FromArgb(35, 55, 78),
@@ -341,8 +341,8 @@ namespace ZeroCable
             _retryBtn.FlatAppearance.BorderColor = Color.FromArgb(0, 190, 220);
             _retryBtn.Click += (s, e) => {
                 _retryBtn.Visible = false;
-                _manualIpBox.Visible = false;
-                _manualConnectBtn.Visible = false;
+                _manualIpBox.Visible = true;
+                _manualConnectBtn.Visible = true;
                 StartAutoDiscovery();
             };
 
@@ -376,44 +376,31 @@ namespace ZeroCable
             _form.Controls.Add(_loadingPanel);
             _loadingPanel.BringToFront();
 
-            // Panneau QR : le téléphone scanne l'adresse du PC pour initier la connexion.
+            // QR juste sous la saisie IP : l'utilisateur choisit la saisie ou le scan.
             _qrPanel = new Panel {
-                Size = new Size(230, 300),
-                Location = new Point(20, 20),
+                Size = new Size(220, 245),
+                Location = new Point(Math.Max(20, (_form.ClientSize.Width - 220) / 2), 375),
                 BackColor = Color.FromArgb(25, 36, 54),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                Anchor = AnchorStyles.Top,
                 Visible = true
             };
-            _qrPanel.Left = Math.Max(20, _form.ClientSize.Width - 250);
             _qrPicture = new PictureBox {
-                Location = new Point(15, 15), Size = new Size(200, 200),
+                Location = new Point(25, 12), Size = new Size(170, 170),
                 BackColor = Color.White, SizeMode = PictureBoxSizeMode.Zoom
             };
             _qrInfo = new Label {
-                Location = new Point(10, 220), Size = new Size(210, 65),
+                Location = new Point(8, 187), Size = new Size(204, 52),
                 ForeColor = Color.FromArgb(0, 240, 255),
                 Font = new Font("Segoe UI", 9, FontStyle.Bold),
                 TextAlign = ContentAlignment.MiddleCenter,
-                Text = "Connexion QR en préparation…"
+                Text = "Ou scannez ce QR avec ZeroCable Android."
             };
             _qrPanel.Controls.Add(_qrPicture);
             _qrPanel.Controls.Add(_qrInfo);
-            // Le QR est enfant de la fenêtre principale, pas du panneau
-            // de chargement : il reste affiché même si ce panneau change d'état.
-            _form.Controls.Add(_qrPanel);
+            _loadingPanel.Controls.Add(_qrPanel);
 
             _web = new WebView2 { Dock = DockStyle.Fill, Visible = false };
             _form.Controls.Add(_web);
-            _qrPanel.BringToFront();
-
-            _form.Shown += (sender, args) =>
-            {
-                if (Volatile.Read(ref _connectionClaimed) == 0)
-                {
-                    _qrPanel.Visible = true;
-                    _qrPanel.BringToFront();
-                }
-            };
 
             // ==========================================
             // BOUTON FLOTTANT
@@ -978,8 +965,8 @@ namespace ZeroCable
                         _form.BeginInvoke(new Action(() => {
                             _status.Text = $"Réseau : {wifiName} | Recherche de ZeroCable...";
                             _status.ForeColor = Color.Orange;
-                            _manualIpBox.Visible = false;
-                            _manualConnectBtn.Visible = false;
+                            _manualIpBox.Visible = true;
+                            _manualConnectBtn.Visible = true;
                         }));
 
                         string foundHost = null;
