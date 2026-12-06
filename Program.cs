@@ -54,6 +54,8 @@ namespace ZeroCable
         static int _connectionClaimed = 0;
         // Vrai uniquement après le chargement réussi de la page du téléphone.
         static volatile bool _phonePageConnected = false;
+        // Jeton de session renouvelé à chaque lancement : le QR d’une ancienne session devient invalide.
+        static readonly string _pairingToken = Guid.NewGuid().ToString("N");
 
         [STAThread]
         static void Main()
@@ -93,7 +95,7 @@ namespace ZeroCable
 
             try
             {
-                string payload = $"ZEROCABLE://{ip}:8888";
+                string payload = $"ZEROCABLE://{ip}:8888?token={_pairingToken}";
                 using (var generator = new QRCodeGenerator())
                 using (var data = generator.CreateQrCode(payload, QRCodeGenerator.ECCLevel.Q))
                 {
@@ -252,8 +254,17 @@ namespace ZeroCable
                                 .Select(x => x.Split('='))
                                 .Where(x => x.Length == 2 && Uri.UnescapeDataString(x[0]) == "name")
                                 .Select(x => Uri.UnescapeDataString(x[1])).FirstOrDefault() ?? "Téléphone";
+                            string token = uri.Query.TrimStart('?').Split('&')
+                                .Select(x => x.Split('='))
+                                .Where(x => x.Length == 2 && Uri.UnescapeDataString(x[0]) == "token")
+                                .Select(x => Uri.UnescapeDataString(x[1])).FirstOrDefault();
 
-                            if (IPAddress.TryParse(phoneIp, out IPAddress parsedIp) &&
+                            // Le téléphone doit renvoyer le jeton présent dans le QR actuellement affiché.
+                            bool validToken = !string.IsNullOrEmpty(token) &&
+                                System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+                                    Encoding.UTF8.GetBytes(token), Encoding.UTF8.GetBytes(_pairingToken));
+
+                            if (validToken && IPAddress.TryParse(phoneIp, out IPAddress parsedIp) &&
                                 int.TryParse(portText, out int phonePort) && phonePort > 0 && phonePort <= 65535 &&
                                 IsPrivateIPv4(parsedIp))
                             {
