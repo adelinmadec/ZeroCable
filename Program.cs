@@ -322,23 +322,27 @@ namespace ZeroCable
             };
 
             _manualIpBox = new TextBox {
-                Location = new Point(Math.Max(20, (_form.ClientSize.Width - 460) / 2), 285),
-                Width = 300,
-                Font = new Font("Segoe UI", 12),
-                PlaceholderText = "IP du téléphone : 192.168.1.10:8080",
+                Location = new Point(280, 210),
+                Size = new Size(200, 28),
+                Font = new Font("Consolas", 11),
+                ForeColor = Color.FromArgb(0, 240, 255),
+                BackColor = Color.FromArgb(10, 14, 23),
+                BorderStyle = BorderStyle.FixedSingle,
+                Text = "192.168.43.1",
                 Visible = true
             };
 
             _manualConnectBtn = new Button {
-                Text = "Se connecter",
-                Location = new Point(Math.Max(20, (_form.ClientSize.Width - 460) / 2) + 310, 283),
-                Width = 150,
-                Height = 34,
-                BackColor = Color.Orange,
-                ForeColor = Color.Black,
-                Font = new Font("Segoe UI", 10, FontStyle.Bold),
+                Text = "🔗 Connecter",
+                Location = new Point(490, 210),
+                Size = new Size(140, 28),
+                ForeColor = Color.White,
+                BackColor = Color.FromArgb(0, 140, 200),
+                FlatStyle = FlatStyle.Flat,
+                Font = new Font("Segoe UI", 9, FontStyle.Bold),
                 Visible = true
             };
+            _manualConnectBtn.FlatAppearance.BorderSize = 0;
 
             _retryBtn = new Button {
                 Text = "↻  Relancer la recherche automatique",
@@ -359,27 +363,22 @@ namespace ZeroCable
                 StartAutoDiscovery();
             };
 
-            _manualConnectBtn.Click += async (s, e) => {
+            _manualConnectBtn.Click += (s, e) => {
                 string rawAddress = _manualIpBox.Text.Trim();
                 if (!TryParseServerAddress(rawAddress, out string host, out int port)) {
-                    MessageBox.Show("Adresse invalide. Exemple : 192.168.1.10:8080", "ZeroCable", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show("Adresse invalide. Exemple : 192.168.43.1 ou 192.168.43.1:8080", "ZeroCable", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
 
+                // Connexion manuelle directe : le contrôle de disponibilité est fait
+                // par le chargement réel de la page, sans exiger un endpoint /ping.
                 _isSearching = false;
                 _manualConnectBtn.Enabled = false;
-                _status.Text = $"Vérification de {host}:{port}...";
+                _status.Text = $"Connexion manuelle à {host}:{port}...";
                 _status.ForeColor = Color.Orange;
-                bool available = await Task.Run(() => CheckIp(host, port));
+                SaveIpToMemory(host, port);
+                LoadPage(host, port);
                 _manualConnectBtn.Enabled = true;
-                if (available) {
-                    SaveIpToMemory(host, port);
-                    LoadPage(host, port);
-                } else {
-                    _status.Text = "Téléphone introuvable. Vérifiez le Wi-Fi et l'adresse."; 
-                    _status.ForeColor = Color.OrangeRed;
-                    MessageBox.Show("Impossible de joindre ZeroCable sur cette adresse. Vérifiez que le partage est démarré et que le PC et le téléphone sont sur le même réseau.", "Connexion impossible", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                }
             };
 
             _loadingPanel.Controls.Add(_status);
@@ -421,8 +420,8 @@ namespace ZeroCable
                 int centerX = _loadingPanel.ClientSize.Width / 2;
                 _status.Left = 20;
                 _status.Width = Math.Max(300, _loadingPanel.ClientSize.Width - 40);
-                _manualIpBox.Left = centerX - 230;
-                _manualConnectBtn.Left = centerX + 80;
+                _manualIpBox.Left = centerX - 175;
+                _manualConnectBtn.Left = centerX + 35;
                 _retryBtn.Left = centerX - 230;
                 _qrPanel.Left = centerX - (_qrPanel.Width / 2);
                 // Conserve le QR dans la zone visible même sur les écrans peu hauts.
