@@ -323,7 +323,7 @@ namespace ZeroCable
             };
             qrPanel.Controls.Add(_qrPicture);
             qrPanel.Controls.Add(_qrInfo);
-            _form.Controls.Add(qrPanel);
+            _loadingPanel.Controls.Add(qrPanel);
             qrPanel.BringToFront();
 
             _web = new WebView2 { Dock = DockStyle.Fill, Visible = false };
