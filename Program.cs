@@ -47,7 +47,11 @@ namespace ZeroCable
         static TcpListener _registrationListener;
         static PictureBox _qrPicture;
         static Label _qrInfo;
+        static Panel _qrPanel;
+        static System.Windows.Forms.Timer _qrFallbackTimer;
+        static UdpClient _udpListener;
         static volatile bool _registrationRunning = false;
+        static int _connectionClaimed = 0;
 
         [STAThread]
         static void Main()
@@ -57,7 +61,20 @@ namespace ZeroCable
             BuildUI();
             SetupPcQr();
             StartPhoneRegistrationListener();
+            StartUdpDiscoveryListener();
+            _qrFallbackTimer = new System.Windows.Forms.Timer { Interval = 15000 };
+            _qrFallbackTimer.Tick += (sender, args) =>
+            {
+                _qrFallbackTimer.Stop();
+                if (Volatile.Read(ref _connectionClaimed) == 0 && _qrPanel != null)
+                {
+                    _qrPanel.Visible = true;
+                    _qrInfo.Text = "Aucune détection automatique. Scannez le QR avec ZeroCable Android.";
+                }
+            };
+            _qrFallbackTimer.Start();
             StartAutoDiscovery();
+            _form.FormClosing += (sender, args) => StopNetworkListeners();
             Application.Run(_form);
         }
 
@@ -141,6 +158,61 @@ namespace ZeroCable
             {
                 _qrInfo.Text = "Port 8888 indisponible : " + ex.Message;
             }
+        }
+
+        // Découverte UDP : le téléphone annonce son serveur HTTP sans scan QR.
+        // UDP et TCP peuvent partager le port 8888 car ils utilisent des protocoles distincts.
+        static void StartUdpDiscoveryListener()
+        {
+            try
+            {
+                _udpListener = new UdpClient(new IPEndPoint(IPAddress.Any, 8888));
+                Task.Run(async () =>
+                {
+                    while (_udpListener != null)
+                    {
+                        try
+                        {
+                            UdpReceiveResult packet = await _udpListener.ReceiveAsync();
+                            string message = Encoding.UTF8.GetString(packet.Buffer);
+                            if (!message.StartsWith("ZEROCABLE_DISCOVER|", StringComparison.Ordinal)) continue;
+                            string[] parts = message.Split('|');
+                            if (parts.Length < 2 || Volatile.Read(ref _connectionClaimed) != 0) continue;
+
+                            string rawUrl = parts[1].Trim();
+                            string phoneName = parts.Length > 2 ? parts[2].Trim() : "Téléphone";
+                            if (!Uri.TryCreate(rawUrl, UriKind.Absolute, out Uri uri) ||
+                                uri.Scheme != Uri.UriSchemeHttp ||
+                                !IPAddress.TryParse(uri.Host, out IPAddress phoneIp) ||
+                                !IsPrivateIPv4(phoneIp) || uri.Port < 1 || uri.Port > 65535)
+                                continue;
+
+                            if (Interlocked.CompareExchange(ref _connectionClaimed, 1, 0) != 0) continue;
+                            _form.BeginInvoke(new Action(() =>
+                            {
+                                _status.Text = $"Connexion automatique : {phoneName}";
+                                _status.ForeColor = Color.LimeGreen;
+                                SaveIpToMemory(phoneIp.ToString(), uri.Port);
+                                LoadPage(phoneIp.ToString(), uri.Port);
+                            }));
+                        }
+                        catch (ObjectDisposedException) { break; }
+                        catch (SocketException) { if (_udpListener == null) break; }
+                        catch (Exception ex) { Debug.WriteLine("UDP discovery: " + ex.Message); }
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                _qrInfo.Text = "Découverte UDP indisponible : " + ex.Message;
+            }
+        }
+
+        static void StopNetworkListeners()
+        {
+            try { _qrFallbackTimer?.Stop(); _qrFallbackTimer?.Dispose(); } catch { }
+            try { _registrationRunning = false; _registrationListener?.Stop(); } catch { }
+            try { _udpListener?.Close(); _udpListener = null; } catch { }
         }
 
         static async Task HandlePhoneRegistration(TcpClient client)
@@ -304,13 +376,14 @@ namespace ZeroCable
             _loadingPanel.BringToFront();
 
             // Panneau QR : le téléphone scanne l'adresse du PC pour initier la connexion.
-            var qrPanel = new Panel {
+            _qrPanel = new Panel {
                 Size = new Size(230, 300),
                 Location = new Point(20, 20),
                 BackColor = Color.FromArgb(25, 36, 54),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                Visible = false
             };
-            qrPanel.Left = Math.Max(20, _form.ClientSize.Width - 250);
+            _qrPanel.Left = Math.Max(20, _form.ClientSize.Width - 250);
             _qrPicture = new PictureBox {
                 Location = new Point(15, 15), Size = new Size(200, 200),
                 BackColor = Color.White, SizeMode = PictureBoxSizeMode.Zoom
@@ -322,10 +395,10 @@ namespace ZeroCable
                 TextAlign = ContentAlignment.MiddleCenter,
                 Text = "Connexion QR en préparation…"
             };
-            qrPanel.Controls.Add(_qrPicture);
-            qrPanel.Controls.Add(_qrInfo);
-            _loadingPanel.Controls.Add(qrPanel);
-            qrPanel.BringToFront();
+            _qrPanel.Controls.Add(_qrPicture);
+            _qrPanel.Controls.Add(_qrInfo);
+            _loadingPanel.Controls.Add(_qrPanel);
+            _qrPanel.BringToFront();
 
             _web = new WebView2 { Dock = DockStyle.Fill, Visible = false };
             _form.Controls.Add(_web);
@@ -1021,6 +1094,9 @@ namespace ZeroCable
                 _manualIpBox.Visible = false;
                 _manualConnectBtn.Visible = false;
                 _retryBtn.Visible = false;
+                if (_qrPanel != null) _qrPanel.Visible = false;
+                if (_qrFallbackTimer != null) _qrFallbackTimer.Stop();
+                Interlocked.Exchange(ref _connectionClaimed, 1);
 
                 string url = $"http://{host}:{port}/";
                 _form.Text = "ZeroCable — " + host;
