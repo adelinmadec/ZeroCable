@@ -167,6 +167,8 @@ namespace ZeroCable
 
         // Découverte UDP : le téléphone annonce son serveur HTTP sans scan QR.
         // UDP et TCP peuvent partager le port 8888 car ils utilisent des protocoles distincts.
+        // Découverte UDP sécurisée : le téléphone annonce son serveur HTTP
+        // avec le jeton de la session actuellement affichée dans le QR.
         static void StartUdpDiscoveryListener()
         {
             try
@@ -181,11 +183,25 @@ namespace ZeroCable
                             UdpReceiveResult packet = await _udpListener.ReceiveAsync();
                             string message = Encoding.UTF8.GetString(packet.Buffer);
                             if (!message.StartsWith("ZEROCABLE_DISCOVER|", StringComparison.Ordinal)) continue;
+
+                            // Format : ZEROCABLE_DISCOVER|<url>|<name>|<profileImg>|<token>
                             string[] parts = message.Split('|');
-                            if (parts.Length < 2 || Volatile.Read(ref _connectionClaimed) != 0) continue;
+                            if (parts.Length < 5 || Volatile.Read(ref _connectionClaimed) != 0) continue;
 
                             string rawUrl = parts[1].Trim();
-                            string phoneName = parts.Length > 2 ? parts[2].Trim() : "Téléphone";
+                            string phoneName = string.IsNullOrWhiteSpace(parts[2]) ? "Téléphone" : parts[2].Trim();
+                            string token = parts[4].Trim();
+
+                            // Le jeton doit correspondre à celui du QR de cette session.
+                            bool validToken = !string.IsNullOrEmpty(token) &&
+                                System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+                                    Encoding.UTF8.GetBytes(token), Encoding.UTF8.GetBytes(_pairingToken));
+                            if (!validToken)
+                            {
+                                Debug.WriteLine($"[SKIP] Beacon UDP rejeté (jeton invalide) depuis {packet.RemoteEndPoint.Address}");
+                                continue;
+                            }
+
                             if (!Uri.TryCreate(rawUrl, UriKind.Absolute, out Uri uri) ||
                                 uri.Scheme != Uri.UriSchemeHttp ||
                                 !IPAddress.TryParse(uri.Host, out IPAddress phoneIp) ||
@@ -193,6 +209,8 @@ namespace ZeroCable
                                 continue;
 
                             if (Interlocked.CompareExchange(ref _connectionClaimed, 1, 0) != 0) continue;
+
+                            Debug.WriteLine($"[AUTO] Beacon valide : {phoneName} → {uri}");
                             _form.BeginInvoke(new Action(() =>
                             {
                                 _status.Text = $"Connexion automatique : {phoneName}";
