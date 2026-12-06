@@ -414,12 +414,33 @@ namespace ZeroCable
             }
             _loadingPanel.Resize += (s, e) => LayoutPairingControls();
             LayoutPairingControls();
-            _qrPanel.BringToFront();
-            _manualIpBox.BringToFront();
-            _manualConnectBtn.BringToFront();
-
+            // Le panneau de connexion doit rester au-dessus du navigateur,
+            // y compris après les changements de visibilité et de redimensionnement.
             _web = new WebView2 { Dock = DockStyle.Fill, Visible = false };
             _form.Controls.Add(_web);
+
+            void KeepPairingUiOnTop()
+            {
+                if (_loadingPanel == null || _loadingPanel.IsDisposed) return;
+                _loadingPanel.Visible = true;
+                _loadingPanel.BringToFront();
+                _qrPanel.Visible = true;
+                _qrPanel.BringToFront();
+                _manualIpBox.BringToFront();
+                _manualConnectBtn.BringToFront();
+            }
+            _loadingPanel.Resize += (s, e) =>
+            {
+                LayoutPairingControls();
+                KeepPairingUiOnTop();
+            };
+            _form.Shown += (s, e) => KeepPairingUiOnTop();
+            _form.Resize += (s, e) =>
+            {
+                if (_form.WindowState != FormWindowState.Minimized)
+                    KeepPairingUiOnTop();
+            };
+            KeepPairingUiOnTop();
 
             // ==========================================
             // BOUTON FLOTTANT
