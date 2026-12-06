@@ -13,6 +13,8 @@ using System.Diagnostics;
 using System.Collections.Generic;
 using System.Net.Http;
 using System.IO.Compression;
+using System.Text;
+using QRCoder;
 
 namespace ZeroCable
 {
@@ -41,6 +43,10 @@ namespace ZeroCable
         static ListBox _downloadList;
         static Button _btnOpenFolder;
         static bool _isDownloadPanelOpen = false;
+        static TcpListener _registrationListener;
+        static PictureBox _qrPicture;
+        static Label _qrInfo;
+        static volatile bool _registrationRunning = false;
 
         [STAThread]
         static void Main()
@@ -48,8 +54,161 @@ namespace ZeroCable
             ApplicationConfiguration.Initialize();
             Directory.CreateDirectory(_downloadFolder);
             BuildUI();
+            SetupPcQr();
+            StartPhoneRegistrationListener();
             StartAutoDiscovery();
             Application.Run(_form);
+        }
+
+        // Génère le QR contenant l'adresse IPv4 du PC.
+        static void SetupPcQr()
+        {
+            string ip = GetPcLanIp();
+            if (string.IsNullOrEmpty(ip))
+            {
+                _qrInfo.Text = "Connectez le PC au hotspot du téléphone.";
+                return;
+            }
+
+            try
+            {
+                string payload = $"ZEROCABLE://{ip}:8888";
+                using (var generator = new QRCodeGenerator())
+                using (var data = generator.CreateQrCode(payload, QRCodeGenerator.ECCLevel.Q))
+                {
+                    var png = new PngByteQRCode(data);
+                    using (var stream = new MemoryStream(png.GetGraphic(8)))
+                    using (var image = Image.FromStream(stream))
+                        _qrPicture.Image = new Bitmap(image);
+                }
+                _qrInfo.Text = $"PC : {ip}:8888\\nScannez ce QR depuis ZeroCable Android.";
+            }
+            catch (Exception ex)
+            {
+                _qrInfo.Text = "Erreur QR : " + ex.Message;
+            }
+        }
+
+        static string GetPcLanIp()
+        {
+            foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (ni.OperationalStatus != OperationalStatus.Up ||
+                    ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                try
+                {
+                    foreach (UnicastIPAddressInformation info in ni.GetIPProperties().UnicastAddresses)
+                    {
+                        IPAddress a = info.Address;
+                        if (a.AddressFamily != AddressFamily.InterNetwork || IPAddress.IsLoopback(a)) continue;
+                        byte[] b = a.GetAddressBytes();
+                        bool privateIp = b[0] == 10 ||
+                            (b[0] == 172 && b[1] >= 16 && b[1] <= 31) ||
+                            (b[0] == 192 && b[1] == 168);
+                        if (privateIp) return a.ToString();
+                    }
+                }
+                catch { }
+            }
+            return null;
+        }
+
+        // Serveur HTTP minimal sur TCP : évite les réservations URLACL/admin de HttpListener.
+        static void StartPhoneRegistrationListener()
+        {
+            try
+            {
+                _registrationListener = new TcpListener(IPAddress.Any, 8888);
+                _registrationListener.Start();
+                _registrationRunning = true;
+                Task.Run(async () =>
+                {
+                    while (_registrationRunning)
+                    {
+                        TcpClient client = null;
+                        try
+                        {
+                            client = await _registrationListener.AcceptTcpClientAsync();
+                            _ = Task.Run(() => HandlePhoneRegistration(client));
+                        }
+                        catch (ObjectDisposedException) { break; }
+                        catch (SocketException) { if (!_registrationRunning) break; }
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                _qrInfo.Text = "Port 8888 indisponible : " + ex.Message;
+            }
+        }
+
+        static async Task HandlePhoneRegistration(TcpClient client)
+        {
+            using (client)
+            {
+                try
+                {
+                    client.ReceiveTimeout = 5000;
+                    client.SendTimeout = 5000;
+                    using (NetworkStream stream = client.GetStream())
+                    using (var reader = new StreamReader(stream, Encoding.ASCII, false, 1024, true))
+                    {
+                        string requestLine = await reader.ReadLineAsync();
+                        string line;
+                        while (!string.IsNullOrEmpty(line = await reader.ReadLineAsync())) { }
+                        string status = "400 Bad Request";
+                        string body = "Bad Request";
+
+                        if (!string.IsNullOrEmpty(requestLine) &&
+                            requestLine.StartsWith("GET /register?", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string target = requestLine.Split(' ')[1];
+                            var uri = new Uri("http://localhost" + target);
+                            string phoneIp = uri.Query.TrimStart('?').Split('&')
+                                .Select(x => x.Split('='))
+                                .Where(x => x.Length == 2 && Uri.UnescapeDataString(x[0]) == "ip")
+                                .Select(x => Uri.UnescapeDataString(x[1])).FirstOrDefault();
+                            string portText = uri.Query.TrimStart('?').Split('&')
+                                .Select(x => x.Split('='))
+                                .Where(x => x.Length == 2 && Uri.UnescapeDataString(x[0]) == "port")
+                                .Select(x => Uri.UnescapeDataString(x[1])).FirstOrDefault() ?? "8080";
+                            string name = uri.Query.TrimStart('?').Split('&')
+                                .Select(x => x.Split('='))
+                                .Where(x => x.Length == 2 && Uri.UnescapeDataString(x[0]) == "name")
+                                .Select(x => Uri.UnescapeDataString(x[1])).FirstOrDefault() ?? "Téléphone";
+
+                            if (IPAddress.TryParse(phoneIp, out IPAddress parsedIp) &&
+                                int.TryParse(portText, out int phonePort) && phonePort > 0 && phonePort <= 65535 &&
+                                IsPrivateIPv4(parsedIp))
+                            {
+                                status = "200 OK";
+                                body = "OK";
+                                _form.BeginInvoke(new Action(() =>
+                                {
+                                    SaveIpToMemory(phoneIp, phonePort);
+                                    _status.Text = $"Téléphone {name} détecté : {phoneIp}:{phonePort}";
+                                    _status.ForeColor = Color.LimeGreen;
+                                    LoadPage(phoneIp, phonePort);
+                                }));
+                            }
+                        }
+
+                        byte[] response = Encoding.UTF8.GetBytes(
+                            $"HTTP/1.1 {status}\\r\\nContent-Type: text/plain; charset=utf-8\\r\\n" +
+                            $"Content-Length: {Encoding.UTF8.GetByteCount(body)}\\r\\nConnection: close\\r\\n\\r\\n{body}");
+                        await stream.WriteAsync(response, 0, response.Length);
+                    }
+                }
+                catch { }
+            }
+        }
+
+        static bool IsPrivateIPv4(IPAddress address)
+        {
+            if (address.AddressFamily != AddressFamily.InterNetwork) return false;
+            byte[] b = address.GetAddressBytes();
+            return b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) ||
+                   (b[0] == 192 && b[1] == 168);
         }
 
         static void BuildUI()
@@ -142,6 +301,30 @@ namespace ZeroCable
             _loadingPanel.Controls.Add(_retryBtn);
             _form.Controls.Add(_loadingPanel);
             _loadingPanel.BringToFront();
+
+            // Panneau QR : le téléphone scanne l'adresse du PC pour initier la connexion.
+            var qrPanel = new Panel {
+                Size = new Size(230, 300),
+                Location = new Point(20, 20),
+                BackColor = Color.FromArgb(25, 36, 54),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right
+            };
+            qrPanel.Left = Math.Max(20, _form.ClientSize.Width - 250);
+            _qrPicture = new PictureBox {
+                Location = new Point(15, 15), Size = new Size(200, 200),
+                BackColor = Color.White, SizeMode = PictureBoxSizeMode.Zoom
+            };
+            _qrInfo = new Label {
+                Location = new Point(10, 220), Size = new Size(210, 65),
+                ForeColor = Color.FromArgb(0, 240, 255),
+                Font = new Font("Segoe UI", 9, FontStyle.Bold),
+                TextAlign = ContentAlignment.MiddleCenter,
+                Text = "Connexion QR en préparation…"
+            };
+            qrPanel.Controls.Add(_qrPicture);
+            qrPanel.Controls.Add(_qrInfo);
+            _form.Controls.Add(qrPanel);
+            qrPanel.BringToFront();
 
             _web = new WebView2 { Dock = DockStyle.Fill, Visible = false };
             _form.Controls.Add(_web);
