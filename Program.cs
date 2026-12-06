@@ -69,6 +69,7 @@ namespace ZeroCable
                 if (Volatile.Read(ref _connectionClaimed) == 0 && _qrPanel != null)
                 {
                     _qrPanel.Visible = true;
+                    _qrPanel.BringToFront();
                     _qrInfo.Text = "Aucune détection automatique. Scannez le QR avec ZeroCable Android.";
                 }
             };
@@ -381,7 +382,7 @@ namespace ZeroCable
                 Location = new Point(20, 20),
                 BackColor = Color.FromArgb(25, 36, 54),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                Visible = false
+                Visible = true
             };
             _qrPanel.Left = Math.Max(20, _form.ClientSize.Width - 250);
             _qrPicture = new PictureBox {
@@ -397,12 +398,22 @@ namespace ZeroCable
             };
             _qrPanel.Controls.Add(_qrPicture);
             _qrPanel.Controls.Add(_qrInfo);
-            _loadingPanel.Controls.Add(_qrPanel);
-            _qrPanel.BringToFront();
+            // Le QR est enfant de la fenêtre principale, pas du panneau
+            // de chargement : il reste affiché même si ce panneau change d'état.
+            _form.Controls.Add(_qrPanel);
 
             _web = new WebView2 { Dock = DockStyle.Fill, Visible = false };
             _form.Controls.Add(_web);
-            _web.BringToFront();
+            _qrPanel.BringToFront();
+
+            _form.Shown += (sender, args) =>
+            {
+                if (Volatile.Read(ref _connectionClaimed) == 0)
+                {
+                    _qrPanel.Visible = true;
+                    _qrPanel.BringToFront();
+                }
+            };
 
             // ==========================================
             // BOUTON FLOTTANT
