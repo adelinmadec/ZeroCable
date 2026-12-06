@@ -378,22 +378,24 @@ namespace ZeroCable
 
             // QR juste sous la saisie IP : l'utilisateur choisit la saisie ou le scan.
             _qrPanel = new Panel {
-                Size = new Size(220, 245),
-                Location = new Point(Math.Max(20, (_form.ClientSize.Width - 220) / 2), 375),
+                Size = new Size(230, 215),
+                Location = new Point(Math.Max(10, (_form.ClientSize.Width - 230) / 2), 350),
                 BackColor = Color.FromArgb(25, 36, 54),
                 Anchor = AnchorStyles.Top,
                 Visible = true
             };
             _qrPicture = new PictureBox {
-                Location = new Point(25, 12), Size = new Size(170, 170),
-                BackColor = Color.White, SizeMode = PictureBoxSizeMode.Zoom
+                Location = new Point(30, 8), Size = new Size(170, 170),
+                BackColor = Color.White, SizeMode = PictureBoxSizeMode.Zoom,
+                Visible = true
             };
             _qrInfo = new Label {
-                Location = new Point(8, 187), Size = new Size(204, 52),
+                Location = new Point(8, 180), Size = new Size(214, 30),
                 ForeColor = Color.FromArgb(0, 240, 255),
                 Font = new Font("Segoe UI", 9, FontStyle.Bold),
                 TextAlign = ContentAlignment.MiddleCenter,
-                Text = "Ou scannez ce QR avec ZeroCable Android."
+                Text = "SCANNEZ POUR CONNECTER LE TÉLÉPHONE",
+                Visible = true
             };
             _qrPanel.Controls.Add(_qrPicture);
             _qrPanel.Controls.Add(_qrInfo);
@@ -410,7 +412,10 @@ namespace ZeroCable
                 _manualConnectBtn.Left = centerX + 80;
                 _retryBtn.Left = centerX - 230;
                 _qrPanel.Left = centerX - (_qrPanel.Width / 2);
-                _qrPanel.Top = _manualIpBox.Bottom + 18;
+                // Conserve le QR dans la zone visible même sur les écrans peu hauts.
+                int desiredTop = _manualIpBox.Bottom + 12;
+                int maxTop = Math.Max(120, _loadingPanel.ClientSize.Height - _qrPanel.Height - 12);
+                _qrPanel.Top = Math.Min(desiredTop, maxTop);
             }
             _loadingPanel.Resize += (s, e) => LayoutPairingControls();
             LayoutPairingControls();
@@ -433,6 +438,19 @@ namespace ZeroCable
             {
                 LayoutPairingControls();
                 KeepPairingUiOnTop();
+            _form.Shown += (s, e) =>
+            {
+                // Régénère le QR une fois la fenêtre réellement affichée :
+                // l'adresse Wi-Fi est alors disponible et l'image n'est pas perdue au premier rendu.
+                SetupPcQr();
+                LayoutPairingControls();
+                _qrPanel.Visible = true;
+                _qrPicture.Visible = true;
+                _qrInfo.Visible = true;
+                _qrPanel.BringToFront();
+                _qrPicture.Refresh();
+                _qrPanel.Refresh();
+            };
             };
             _form.Shown += (s, e) => KeepPairingUiOnTop();
             _form.Resize += (s, e) =>
