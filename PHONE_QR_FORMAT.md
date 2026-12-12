@@ -30,3 +30,35 @@ The Android app must URL-encode every value with `Uri.encode` / `URLEncoder` bef
 - The phone hotspot must already be enabled and its HTTP server must be running before the PC attempts to connect.
 - The QR contains the hotspot password. Display it only during an intentional pairing session and regenerate it when the hotspot password changes.
 - The temporary WLAN XML file is deleted after the connection attempt. The installed Windows Wi-Fi profile is retained so Windows can reconnect normally.
+
+
+## Two connection modes
+
+### Mode standard — phone is the hotspot
+
+- Enable the hotspot on Android.
+- Open ZeroCable on the PC and choose **Scanner le QR du téléphone (webcam)**.
+- The phone displays the `zerocable://connect?... ` QR described above.
+- The PC joins the phone hotspot and opens the phone's transfer page.
+- If the camera or QR is unavailable, use the manual IP field and **Connecter**. The default placeholder is only an example; enter the actual phone IP and server port.
+
+### Reverse mode — PC is the hotspot
+
+This mode is intended for phones whose hotspot/tethering is unreliable.
+
+1. In ZeroCable on Windows, choose **Mode inversé : utiliser le PC comme point d'accès Wi-Fi**.
+2. Windows opens **Settings > Network & Internet > Mobile hotspot**. Turn Mobile hotspot on and confirm the shared network name and password in Windows.
+3. In ZeroCable, click **Actualiser le QR du PC après activation du hotspot**. The app selects the Windows Wi-Fi Direct / mobile-hotspot adapter address when available and refreshes the PC registration QR.
+4. Connect the phone to the PC's Wi-Fi hotspot in Android Wi-Fi settings.
+5. Open ZeroCable Android and scan the PC QR. The Android app should register its own phone IP and HTTP server port to the PC's TCP registration listener on port 8888. The PC then opens the phone's transfer page.
+6. If QR registration is unavailable, keep the manual IP field and enter the phone's IP address on the PC hotspot network, followed by the phone server port if it is not 8080.
+
+Windows controls Mobile hotspot. The desktop client opens the correct Windows settings page but does not silently enable tethering: availability depends on the PC's Wi-Fi adapter, Windows version, drivers, and whether Windows allows Mobile hotspot. If Windows cannot create a hotspot, use the standard phone-hotspot mode or a shared Wi-Fi router.
+
+The reverse QR payload is the existing PC registration format:
+
+```text
+ZEROCABLE://<PC-hotspot-IP>:8888?token=<current-session-token>
+```
+
+The token is regenerated each time the Windows app starts. Android must submit the scanned token with the phone's IP, server port, and device name to the PC registration endpoint. The phone must already be connected to the PC hotspot before sending that registration request.
