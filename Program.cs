@@ -129,7 +129,7 @@ namespace ZeroCable
                     using (var image = Image.FromStream(stream))
                         _qrPicture.Image = new Bitmap(image);
                 }
-                _qrInfo.Text = $"PC : {ip}:8888\\nScannez ce QR depuis ZeroCable Android.";
+                _qrInfo.Text = $"PC : {ip}:8888\nScannez ce QR depuis ZeroCable Android.";
             }
             catch (Exception ex)
             {
@@ -385,8 +385,8 @@ namespace ZeroCable
                         }
 
                         byte[] response = Encoding.UTF8.GetBytes(
-                            $"HTTP/1.1 {status}\\r\\nContent-Type: text/plain; charset=utf-8\\r\\n" +
-                            $"Content-Length: {Encoding.UTF8.GetByteCount(body)}\\r\\nConnection: close\\r\\n\\r\\n{body}");
+                            $"HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\n" +
+                            $"Content-Length: {Encoding.UTF8.GetByteCount(body)}\r\nConnection: close\r\n\r\n{body}");
                         await stream.WriteAsync(response, 0, response.Length);
                     }
                 }
