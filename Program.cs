@@ -464,7 +464,7 @@ namespace ZeroCable
                 ForeColor = Color.White,
                 FlatStyle = FlatStyle.Flat,
                 Font = new Font("Segoe UI", 10, FontStyle.Bold),
-                Visible = false
+                Visible = true
             };
             _retryBtn.FlatAppearance.BorderColor = Color.FromArgb(0, 190, 220);
             _retryBtn.Click += (s, e) => {
@@ -553,9 +553,10 @@ namespace ZeroCable
                 _refreshPcQrBtn.Top = _pcHotspotModeBtn.Bottom + 6;
                 _refreshPcQrBtn.Visible = _pcHotspotMode;
                 _retryBtn.Left = centerX - 230;
+                _retryBtn.Top = (_pcHotspotMode ? _refreshPcQrBtn.Bottom : _pcHotspotModeBtn.Bottom) + 8;
                 _qrPanel.Left = centerX - (_qrPanel.Width / 2);
                 // Conserve le QR dans la zone visible même sur les écrans peu hauts.
-                int desiredTop = (_pcHotspotMode ? _refreshPcQrBtn.Bottom : _pcHotspotModeBtn.Bottom) + 10;
+                int desiredTop = _retryBtn.Bottom + 10;
                 int maxTop = Math.Max(120, _loadingPanel.ClientSize.Height - _qrPanel.Height - 12);
                 _qrPanel.Top = Math.Min(desiredTop, maxTop);
             }
