@@ -15,6 +15,7 @@ using System.Net.Http;
 using System.IO.Compression;
 using System.Text;
 using System.Linq;
+using System.Text.Json;
 using QRCoder;
 
 namespace ZeroCable
@@ -36,6 +37,17 @@ namespace ZeroCable
 
         static volatile bool _isSearching = false;
         static string _configFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZeroCable_IPs.txt");
+        static string _deviceRegistryFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZeroCable", "phone_devices.json");
+
+        sealed class PhoneDeviceRecord
+        {
+            public string DeviceId { get; set; }
+            public string Signature { get; set; }
+            public string Name { get; set; }
+            public DateTime FirstSeenUtc { get; set; }
+            public DateTime LastSeenUtc { get; set; }
+            public List<string> Addresses { get; set; } = new List<string>();
+        }
         static string _downloadFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "ZeroCable");
 
         // Bouton et Panneau
@@ -205,6 +217,7 @@ namespace ZeroCable
                             string rawUrl = parts[1].Trim();
                             string phoneName = string.IsNullOrWhiteSpace(parts[2]) ? "Téléphone" : parts[2].Trim();
                             string token = parts[4].Trim();
+                            string deviceId = parts.Length >= 6 ? parts[5].Trim() : "";
 
                             // Le jeton doit correspondre à celui du QR de cette session.
                             bool validToken = !string.IsNullOrEmpty(token) &&
@@ -230,6 +243,7 @@ namespace ZeroCable
                                 _status.Text = $"Connexion automatique : {phoneName}";
                                 _status.ForeColor = Color.LimeGreen;
                                 SaveIpToMemory(phoneIp.ToString(), uri.Port);
+                                SavePhoneIdentity(deviceId, deviceId, phoneName, phoneIp.ToString(), uri.Port);
                                 LoadPage(phoneIp.ToString(), uri.Port);
                             }));
                         }
@@ -286,10 +300,9 @@ namespace ZeroCable
                                 .Select(x => x.Split('='))
                                 .Where(x => x.Length == 2 && Uri.UnescapeDataString(x[0]) == "name")
                                 .Select(x => Uri.UnescapeDataString(x[1])).FirstOrDefault() ?? "Téléphone";
-                            string token = uri.Query.TrimStart('?').Split('&')
-                                .Select(x => x.Split('='))
-                                .Where(x => x.Length == 2 && Uri.UnescapeDataString(x[0]) == "token")
-                                .Select(x => Uri.UnescapeDataString(x[1])).FirstOrDefault();
+                            string token = GetQueryValue(uri, "token");
+                            string deviceId = GetQueryValue(uri, "deviceId");
+                            string signature = GetQueryValue(uri, "signature");
 
                             // Le téléphone doit renvoyer le jeton présent dans le QR actuellement affiché.
                             bool validToken = !string.IsNullOrEmpty(token) &&
@@ -305,6 +318,7 @@ namespace ZeroCable
                                 _form.BeginInvoke(new Action(() =>
                                 {
                                     SaveIpToMemory(phoneIp, phonePort);
+                                    SavePhoneIdentity(deviceId, signature, name, phoneIp, phonePort);
                                     _status.Text = $"Téléphone {name} détecté : {phoneIp}:{phonePort}";
                                     _status.ForeColor = Color.LimeGreen;
                                     LoadPage(phoneIp, phonePort);
@@ -320,6 +334,48 @@ namespace ZeroCable
                 }
                 catch { }
             }
+        }
+
+        static string GetQueryValue(Uri uri, string key)
+        {
+            return uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
+                .Select(x => x.Split(new[] { '=' }, 2))
+                .Where(x => x.Length == 2 && Uri.UnescapeDataString(x[0]) == key)
+                .Select(x => Uri.UnescapeDataString(x[1].Replace("+", " "))).FirstOrDefault();
+        }
+
+        // Registre permanent : une identité stable par téléphone et toutes ses adresses IP observées.
+        // Android doit générer DeviceId une seule fois et le conserver dans son stockage privé.
+        static void SavePhoneIdentity(string deviceId, string signature, string name, string host, int port)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(deviceId) || deviceId.Length > 128 ||
+                    !IPAddress.TryParse(host, out IPAddress ip) || !IsPrivateIPv4(ip) ||
+                    port < 1 || port > 65535) return;
+
+                Directory.CreateDirectory(Path.GetDirectoryName(_deviceRegistryFile));
+                List<PhoneDeviceRecord> devices = File.Exists(_deviceRegistryFile)
+                    ? JsonSerializer.Deserialize<List<PhoneDeviceRecord>>(File.ReadAllText(_deviceRegistryFile)) ?? new List<PhoneDeviceRecord>()
+                    : new List<PhoneDeviceRecord>();
+
+                var device = devices.FirstOrDefault(x => string.Equals(x.DeviceId, deviceId, StringComparison.Ordinal));
+                if (device == null)
+                {
+                    device = new PhoneDeviceRecord { DeviceId = deviceId, FirstSeenUtc = DateTime.UtcNow };
+                    devices.Add(device);
+                }
+
+                device.Signature = string.IsNullOrWhiteSpace(signature) ? deviceId : signature;
+                if (!string.IsNullOrWhiteSpace(name)) device.Name = name.Trim();
+                device.LastSeenUtc = DateTime.UtcNow;
+                device.Addresses ??= new List<string>();
+                string address = host + ":" + port;
+                device.Addresses.RemoveAll(x => string.Equals(x, address, StringComparison.OrdinalIgnoreCase));
+                device.Addresses.Add(address);
+                File.WriteAllText(_deviceRegistryFile, JsonSerializer.Serialize(devices, new JsonSerializerOptions { WriteIndented = true }));
+            }
+            catch (Exception ex) { Debug.WriteLine("Device registry: " + ex.Message); }
         }
 
         static bool IsPrivateIPv4(IPAddress address)
