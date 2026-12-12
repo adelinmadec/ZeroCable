@@ -68,6 +68,8 @@ namespace ZeroCable
         static UdpClient _udpListener;
         static volatile bool _registrationRunning = false;
         static int _connectionClaimed = 0;
+        static System.Windows.Forms.Timer _knownPhoneReconnectTimer;
+        static int _reconnectCheckRunning = 0;
         // Vrai uniquement après le chargement réussi de la page du téléphone.
         static volatile bool _phonePageConnected = false;
         // Jeton de session renouvelé à chaque lancement : le QR d’une ancienne session devient invalide.
@@ -95,6 +97,7 @@ namespace ZeroCable
             };
             _qrFallbackTimer.Start();
             StartAutoDiscovery();
+            StartKnownPhoneReconnectMonitor();
             _form.FormClosing += (sender, args) => StopNetworkListeners();
             Application.Run(_form);
         }
@@ -262,6 +265,7 @@ namespace ZeroCable
         static void StopNetworkListeners()
         {
             try { _qrFallbackTimer?.Stop(); _qrFallbackTimer?.Dispose(); } catch { }
+            try { _knownPhoneReconnectTimer?.Stop(); _knownPhoneReconnectTimer?.Dispose(); } catch { }
             try { _registrationRunning = false; _registrationListener?.Stop(); } catch { }
             try { _udpListener?.Close(); _udpListener = null; } catch { }
         }
@@ -891,9 +895,10 @@ namespace ZeroCable
                             // L'adresse détectée n'est pas encore validée :
                             // garder QR + saisie manuelle disponibles.
                             _phonePageConnected = false;
+                            Interlocked.Exchange(ref _connectionClaimed, 0);
                             _loadingPanel.Visible = true;
                             _web.Visible = false;
-                            _status.Text = $"Connexion interrompue : {b.WebErrorStatus}. Scannez le QR ou saisissez l'adresse IP.";
+                            _status.Text = $"Connexion interrompue : {b.WebErrorStatus}. Nouvelle tentative automatique en arrière-plan ; vous pouvez aussi scanner le QR ou saisir l'adresse IP.";
                             _status.ForeColor = Color.Red;
                             _qrPanel.Visible = true;
                             _manualIpBox.Visible = true;
@@ -1294,6 +1299,55 @@ namespace ZeroCable
             host = uri.Host;
             port = uri.IsDefaultPort ? (uri.Scheme == Uri.UriSchemeHttps ? 443 : 8080) : uri.Port;
             return port > 0 && port <= 65535;
+        }
+
+        // Après la recherche initiale, surveille régulièrement les adresses des téléphones déjà jumelés.
+        // Cela permet de reconnecter automatiquement un téléphone enregistré lorsqu'il revient sur le même réseau.
+        static void StartKnownPhoneReconnectMonitor()
+        {
+            if (_knownPhoneReconnectTimer != null) return;
+
+            _knownPhoneReconnectTimer = new System.Windows.Forms.Timer { Interval = 7000 };
+            _knownPhoneReconnectTimer.Tick += async (sender, args) =>
+            {
+                if (_form == null || _form.IsDisposed || _phonePageConnected ||
+                    _isSearching || Volatile.Read(ref _connectionClaimed) != 0 ||
+                    Interlocked.CompareExchange(ref _reconnectCheckRunning, 1, 0) != 0)
+                    return;
+
+                try
+                {
+                    foreach (string entry in LoadKnownIps().AsEnumerable().Reverse())
+                    {
+                        if (_form.IsDisposed || _phonePageConnected ||
+                            Volatile.Read(ref _connectionClaimed) != 0)
+                            break;
+
+                        if (!TryParseServerAddress(entry, out string host, out int port))
+                            continue;
+
+                        bool available = await Task.Run(() => CheckIp(host, port));
+                        if (!available) continue;
+
+                        if (Interlocked.CompareExchange(ref _connectionClaimed, 1, 0) != 0)
+                            break;
+
+                        _status.Text = $"Téléphone enregistré retrouvé : {host}:{port}. Reconnexion…";
+                        _status.ForeColor = Color.LimeGreen;
+                        LoadPage(host, port);
+                        break;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine("Reconnexion automatique : " + ex.Message);
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _reconnectCheckRunning, 0);
+                }
+            };
+            _knownPhoneReconnectTimer.Start();
         }
 
         static void StartAutoDiscovery()
