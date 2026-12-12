@@ -33,10 +33,10 @@ namespace ZeroCable
         private readonly Label _status;
         private readonly Button _permissionButton;
         private readonly CancellationTokenSource _stop = new CancellationTokenSource();
-        private readonly Action<PhoneQrConnection> _connected;
+        private readonly Func<PhoneQrConnection, Task<bool>> _connected;
         private bool _connecting;
 
-        private PhoneQrHotspotScanner(Action<PhoneQrConnection> connected)
+        private PhoneQrHotspotScanner(Func<PhoneQrConnection, Task<bool>> connected)
         {
             _connected = connected;
             Text = "ZeroCable — Scanner le QR du téléphone";
@@ -88,7 +88,7 @@ namespace ZeroCable
             };
         }
 
-        public static void ShowScanner(IWin32Window owner, Action<PhoneQrConnection> connected)
+        public static void ShowScanner(IWin32Window owner, Func<PhoneQrConnection, Task<bool>> connected)
         {
             using (var form = new PhoneQrHotspotScanner(connected))
                 form.ShowDialog(owner);
@@ -139,13 +139,22 @@ namespace ZeroCable
                                             await ConnectToPhoneAsync(connection, cancellationToken).ConfigureAwait(false);
                                             if (!cancellationToken.IsCancellationRequested && !IsDisposed)
                                             {
-                                                BeginInvoke(new Action(() =>
+                                                BeginInvoke(new Action(async () =>
                                                 {
                                                     _stop.Cancel();
                                                     try
                                                     {
-                                                        _status.Text = "Téléphone connecté. Ouverture de ZeroCable…";
-                                                        _connected?.Invoke(connection);
+                                                        _status.Text = "Wi-Fi connecté. Attente de l'ouverture complète de ZeroCable…";
+                                                        bool pageOpened = _connected == null || await _connected(connection);
+                                                        _status.Text = pageOpened
+                                                            ? "Page ZeroCable ouverte. Fermeture du scanner…"
+                                                            : "Le Wi-Fi est connecté, mais la page ne s'est pas ouverte. Vérifiez le téléphone et réessayez.";
+                                                        if (!pageOpened) _status.ForeColor = Color.OrangeRed;
+                                                    }
+                                                    catch (Exception ex)
+                                                    {
+                                                        _status.Text = "Erreur lors de l'ouverture : " + ex.GetBaseException().Message;
+                                                        _status.ForeColor = Color.OrangeRed;
                                                     }
                                                     finally
                                                     {
