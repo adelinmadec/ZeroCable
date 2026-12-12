@@ -49,7 +49,8 @@ namespace ZeroCable
             public DateTime LastSeenUtc { get; set; }
             public List<string> Addresses { get; set; } = new List<string>();
         }
-        static string _downloadFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "ZeroCable");
+        static string _downloadFolder = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        static string _lastSaveDirectory = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
 
         // Bouton et Panneau
         static Button _floatBtn;
@@ -1207,14 +1208,29 @@ namespace ZeroCable
             foreach (char c in Path.GetInvalidFileNameChars())
                 fileName = fileName.Replace(c, '_');
 
-            string fullPath = Path.Combine(_downloadFolder, fileName);
-            int index = -1;
+            // L’utilisateur choisit l’emplacement réel du fichier : aucun enregistrement forcé
+            // dans Téléchargements\ZeroCable. Le dernier dossier choisi est mémorisé.
+            string fullPath;
+            using (var dialog = new SaveFileDialog())
+            {
+                dialog.Title = "Choisir où enregistrer le fichier reçu";
+                dialog.FileName = fileName;
+                dialog.InitialDirectory = Directory.Exists(_lastSaveDirectory)
+                    ? _lastSaveDirectory
+                    : Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                dialog.Filter = "Tous les fichiers (*.*)|*.*";
+                dialog.OverwritePrompt = true;
+                dialog.AddExtension = false;
+                if (dialog.ShowDialog(_form) != DialogResult.OK) return;
+                fullPath = dialog.FileName;
+                _lastSaveDirectory = Path.GetDirectoryName(fullPath) ?? _lastSaveDirectory;
+                fileName = Path.GetFileName(fullPath);
+            }
 
-            _form.BeginInvoke(new Action(() => {
-                index = _downloadList.Items.Add($"[0%] {fileName} (connexion...)");
-                _downloadList.TopIndex = _downloadList.Items.Count - 1;
-                if (!_isDownloadPanelOpen) ToggleDownloadPanel();
-            }));
+            int index = -1;
+            index = _downloadList.Items.Add($"[0%] {fileName} (connexion...)");
+            _downloadList.TopIndex = _downloadList.Items.Count - 1;
+            if (!_isDownloadPanelOpen) ToggleDownloadPanel();
 
             try
             {
@@ -1239,9 +1255,8 @@ namespace ZeroCable
                                 if (looksLikeFolder && !serverName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                                     serverName += ".zip";
 
-                                fileName = serverName;
-                                fullPath = Path.Combine(_downloadFolder, fileName);
-
+                                // Le nom proposé par le serveur ne remplace pas le chemin
+                                // choisi explicitement par l’utilisateur dans SaveFileDialog.
                                 _form.BeginInvoke(new Action(() => {
                                     if (index >= 0 && index < _downloadList.Items.Count)
                                         _downloadList.Items[index] = $"[0%] {fileName}";
@@ -1280,10 +1295,10 @@ namespace ZeroCable
                     }
                 }
 
-                // 7) Terminé : le ZIP reste intact dans _downloadFolder
+                // 7) Terminé : le fichier reste exactement à l’emplacement choisi
                 _form.BeginInvoke(new Action(() => {
                     if (index >= 0 && index < _downloadList.Items.Count) {
-                        _downloadList.Items[index] = $"[Terminé] {fileName} → {_downloadFolder}";
+                        _downloadList.Items[index] = $"[Terminé] {fileName} → {Path.GetDirectoryName(fullPath)}";
                         _downloadList.Invalidate();
                     }
                 }));
