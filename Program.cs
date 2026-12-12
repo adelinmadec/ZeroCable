@@ -74,6 +74,10 @@ namespace ZeroCable
         static volatile bool _phonePageConnected = false;
         // Jeton de session renouvelé à chaque lancement : le QR d’une ancienne session devient invalide.
         static readonly string _pairingToken = Guid.NewGuid().ToString("N");
+        // QR du téléphone : identité attendue pendant la résolution UDP de son IP actuelle.
+        static readonly object _phoneDiscoveryLock = new object();
+        static string _expectedPhoneDeviceId = "";
+        static TaskCompletionSource<string> _phoneDiscoverySource;
 
         [STAThread]
         static void Main()
@@ -213,22 +217,33 @@ namespace ZeroCable
                             string message = Encoding.UTF8.GetString(packet.Buffer);
                             if (!message.StartsWith("ZEROCABLE_DISCOVER|", StringComparison.Ordinal)) continue;
 
-                            // Format : ZEROCABLE_DISCOVER|<url>|<name>|<profileImg>|<token>
+                            // Format : ZEROCABLE_DISCOVER|<url>|<name>|<profileImg>|<pcToken>|<deviceId>
                             string[] parts = message.Split('|');
-                            if (parts.Length < 6 || string.IsNullOrWhiteSpace(parts[5]) || Volatile.Read(ref _connectionClaimed) != 0) continue;
+                            if (parts.Length < 5) continue;
 
                             string rawUrl = parts[1].Trim();
                             string phoneName = string.IsNullOrWhiteSpace(parts[2]) ? "Téléphone" : parts[2].Trim();
                             string token = parts[4].Trim();
                             string deviceId = parts.Length >= 6 ? parts[5].Trim() : "";
 
-                            // Le jeton doit correspondre à celui du QR de cette session.
                             bool validToken = !string.IsNullOrEmpty(token) &&
                                 System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
                                     Encoding.UTF8.GetBytes(token), Encoding.UTF8.GetBytes(_pairingToken));
-                            if (!validToken)
+
+                            // En mode QR téléphone, l'identité demandée remplace le jeton de session :
+                            // le beacon n'est accepté que s'il correspond exactement au did scanné.
+                            TaskCompletionSource<string> pendingSource = null;
+                            bool matchingQrDevice = false;
+                            lock (_phoneDiscoveryLock)
                             {
-                                Debug.WriteLine($"[SKIP] Beacon UDP rejeté (jeton invalide) depuis {packet.RemoteEndPoint.Address}");
+                                matchingQrDevice = !string.IsNullOrWhiteSpace(_expectedPhoneDeviceId) &&
+                                    string.Equals(_expectedPhoneDeviceId, deviceId, StringComparison.OrdinalIgnoreCase);
+                                if (matchingQrDevice) pendingSource = _phoneDiscoverySource;
+                            }
+
+                            if (!validToken && !matchingQrDevice)
+                            {
+                                Debug.WriteLine($"[SKIP] Beacon UDP non associé à la session ni au QR depuis {packet.RemoteEndPoint.Address}");
                                 continue;
                             }
 
@@ -237,6 +252,17 @@ namespace ZeroCable
                                 !IPAddress.TryParse(uri.Host, out IPAddress phoneIp) ||
                                 !IsPrivateIPv4(phoneIp) || uri.Port < 1 || uri.Port > 65535)
                                 continue;
+
+                            if (matchingQrDevice && pendingSource != null)
+                            {
+                                // Vérifie que l'adresse annoncée est bien sur le réseau local
+                                // d'où provient le beacon, puis réveille le scanner QR.
+                                if (phoneIp.Equals(packet.RemoteEndPoint.Address))
+                                    pendingSource.TrySetResult(uri.ToString());
+                                else
+                                    Debug.WriteLine($"[SKIP] IP du beacon différente de sa source : {uri.Host} / {packet.RemoteEndPoint.Address}");
+                                continue;
+                            }
 
                             if (Interlocked.CompareExchange(ref _connectionClaimed, 1, 0) != 0) continue;
 
@@ -259,6 +285,34 @@ namespace ZeroCable
             catch (Exception ex)
             {
                 _qrInfo.Text = "Découverte UDP indisponible : " + ex.Message;
+            }
+        }
+
+        internal static async Task<string> FindPhoneByDeviceIdAsync(string deviceId, int timeoutSeconds = 12)
+        {
+            if (string.IsNullOrWhiteSpace(deviceId)) return null;
+            TaskCompletionSource<string> source = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (_phoneDiscoveryLock)
+            {
+                _expectedPhoneDeviceId = deviceId.Trim();
+                _phoneDiscoverySource = source;
+            }
+
+            try
+            {
+                Task completed = await Task.WhenAny(source.Task, Task.Delay(TimeSpan.FromSeconds(timeoutSeconds))).ConfigureAwait(false);
+                return completed == source.Task ? await source.Task.ConfigureAwait(false) : null;
+            }
+            finally
+            {
+                lock (_phoneDiscoveryLock)
+                {
+                    if (ReferenceEquals(_phoneDiscoverySource, source))
+                    {
+                        _phoneDiscoverySource = null;
+                        _expectedPhoneDeviceId = "";
+                    }
+                }
             }
         }
 
