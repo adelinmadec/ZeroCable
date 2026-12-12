@@ -19,7 +19,7 @@ namespace ZeroCable
     internal sealed class PhoneQrConnection
     {
         public string Ip { get; set; }
-        public int Port { get; init; }
+        public int Port { get; set; }
         public string Ssid { get; init; }
         public string Password { get; init; }
         public string Name { get; init; }
@@ -253,6 +253,8 @@ namespace ZeroCable
             values.TryGetValue("pass", out string password);
             values.TryGetValue("name", out string name);
             values.TryGetValue("deviceId", out string deviceId);
+            values.TryGetValue("did", out string did);
+            if (string.IsNullOrWhiteSpace(deviceId)) deviceId = did;
             values.TryGetValue("signature", out string signature);
 
             // Nouveau QR : did identifie le téléphone ; son IP sera résolue après
@@ -278,7 +280,7 @@ namespace ZeroCable
             { error = "mot de passe WPA2 invalide (8 à 63 caractères requis), ou laissez-le vide pour un réseau ouvert."; return false; }
 
             connection = new PhoneQrConnection {
-                Ip = ip.ToString(), Port = port, Ssid = ssid,
+                Ip = ip?.ToString(), Port = port, Ssid = ssid,
                 Password = password, Name = string.IsNullOrWhiteSpace(name) ? "Téléphone" : name,
                 DeviceId = deviceId, Signature = string.IsNullOrWhiteSpace(signature) ? deviceId : signature
             };
