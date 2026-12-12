@@ -3,7 +3,7 @@
 The Windows desktop client now has a **“Scanner le QR du téléphone (webcam)”** action. The phone-side app must display a QR payload in this exact format:
 
 ```text
-zerocable://connect?ip=192.168.43.1&port=8080&ssid=ZeroCable&pass=your-wifi-password&name=MyPhone
+zerocable://connect?ip=192.168.43.1&port=8080&ssid=ZeroCable&pass=your-wifi-password&name=MyPhone&deviceId=stable-install-id&signature=stable-device-signature
 ```
 
 ## Required fields
@@ -12,9 +12,9 @@ zerocable://connect?ip=192.168.43.1&port=8080&ssid=ZeroCable&pass=your-wifi-pass
 - `port`: the HTTP port used by the ZeroCable phone server.
 - `ssid`: the exact hotspot SSID.
 - `pass`: the WPA2-Personal hotspot password (8–63 characters).
-- `name`: a human-readable phone name.
+- `name`: a human-readable phone name.\n- `deviceId`: a stable random UUID generated once on Android installation and retained in private app storage. Do not regenerate it on each launch or network change.\n- `signature`: a stable identity signature/fingerprint string for the same installation. For stronger authentication, Android should eventually sign a PC challenge with a per-installation private key; a plain ID is identification, not cryptographic proof.
 
-The Android app must URL-encode every value with `Uri.encode` / `URLEncoder` before building the query string. Do not concatenate raw SSID, password, or phone name into the URI.
+The Android app must URL-encode every value with `Uri.encode` / `URLEncoder` before building the query string. It must include both `deviceId` and `signature` in the QR and in reverse-mode registration/beacons. The UDP beacon format is `ZEROCABLE_DISCOVER|<url>|<name>|<profileImg>|<token>|<deviceId>`. The TCP registration endpoint must include `deviceId` and `signature` query parameters. Do not concatenate raw SSID, password, or phone name into the URI.
 
 ## Pairing sequence
 
@@ -62,3 +62,14 @@ ZEROCABLE://<PC-hotspot-IP>:8888?token=<current-session-token>
 ```
 
 The token is regenerated each time the Windows app starts. Android must submit the scanned token with the phone's IP, server port, and device name to the PC registration endpoint. The phone must already be connected to the PC hotspot before sending that registration request.
+
+
+## Persistent phone recognition
+
+The Windows client stores a permanent local registry at:
+
+`%APPDATA%\ZeroCable\phone_devices.json`
+
+Each record is keyed by the Android `deviceId`, not by the current IP address. It keeps the phone name, stable signature, first/last-seen timestamps, and **every distinct IP:port address observed** for that device. When the phone changes hotspot, router, or DHCP address, the new address is added to the same phone record instead of replacing the previous one. The separate manual IP autocomplete history remains available.
+
+Important: the Windows-side registry and protocol are prepared, but the Android app must be updated to create and persist its `deviceId`/signature and send them in both QR and reverse registration. The Android source project was not part of the repository files available during this change, so end-to-end recognition cannot yet be claimed as complete. A stable random installation ID identifies an installation; it is not a hardware serial number and is not cryptographic authentication by itself.
