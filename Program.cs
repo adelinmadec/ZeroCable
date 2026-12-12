@@ -754,16 +754,16 @@ namespace ZeroCable
                 _retryBtn.Top = top + (_pcHotspotMode ? 154 : 108);
                 _retryBtn.Width = actionColumnWidth;
 
-                // Logo centré juste sous la zone de saisie IP et son bouton.
-                int logoWidth = Math.Min(390, Math.Max(250, leftGroupWidth - 20));
+                // Logo ARLYX : centré au milieu exact de la fenêtre, horizontalement et verticalement.
+                int logoWidth = Math.Min(390, Math.Max(250, _loadingPanel.ClientSize.Width * 30 / 100));
                 _brandLogo.Size = new Size(logoWidth, (int)(logoWidth / 1.81));
-                _brandLogo.Left = left + (leftGroupWidth - _brandLogo.Width) / 2;
-                _brandLogo.Top = _manualIpBox.Bottom + 16;
+                _brandLogo.Left = (_loadingPanel.ClientSize.Width - _brandLogo.Width) / 2;
+                _brandLogo.Top = (_loadingPanel.ClientSize.Height - _brandLogo.Height) / 2;
                 _brandLogo.Visible = true;
 
-                // Le QR du PC n'apparaît que lorsque l'utilisateur active le mode hotspot PC.
-                _qrPanel.Left = left + (leftGroupWidth - _qrPanel.Width) / 2;
-                _qrPanel.Top = _brandLogo.Bottom + 12;
+                // Le QR reste dans le coin inférieur droit pour ne pas recouvrir le logo centré.
+                _qrPanel.Left = Math.Max(12, _loadingPanel.ClientSize.Width - _qrPanel.Width - 24);
+                _qrPanel.Top = Math.Max(12, _loadingPanel.ClientSize.Height - _qrPanel.Height - 24);
                 _qrPanel.Visible = _pcHotspotMode;
             }
             _loadingPanel.Resize += (s, e) => LayoutPairingControls();
