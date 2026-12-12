@@ -22,6 +22,8 @@ namespace ZeroCable
         public string Ssid { get; init; }
         public string Password { get; init; }
         public string Name { get; init; }
+        public string DeviceId { get; init; }
+        public string Signature { get; init; }
     }
 
     internal sealed class PhoneQrHotspotScanner : Form
@@ -189,11 +191,15 @@ namespace ZeroCable
             values.TryGetValue("ssid", out string ssid);
             values.TryGetValue("pass", out string password);
             values.TryGetValue("name", out string name);
+            values.TryGetValue("deviceId", out string deviceId);
+            values.TryGetValue("signature", out string signature);
 
             if (!IPAddress.TryParse(ipText, out IPAddress ip) || !IsPrivateIPv4(ip))
             { error = "adresse IP privée invalide."; return false; }
             if (!int.TryParse(portText, out int port) || port < 1 || port > 65535)
             { error = "port invalide."; return false; }
+            if (string.IsNullOrWhiteSpace(deviceId) || deviceId.Length > 128)
+            { error = "identifiant permanent du téléphone absent (deviceId)."; return false; }
             if (string.IsNullOrWhiteSpace(ssid) || ssid.Length > 32)
             { error = "nom du hotspot absent ou invalide."; return false; }
             if (string.IsNullOrEmpty(password) || password.Length < 8 || password.Length > 63)
@@ -201,7 +207,8 @@ namespace ZeroCable
 
             connection = new PhoneQrConnection {
                 Ip = ip.ToString(), Port = port, Ssid = ssid,
-                Password = password, Name = string.IsNullOrWhiteSpace(name) ? "Téléphone" : name
+                Password = password, Name = string.IsNullOrWhiteSpace(name) ? "Téléphone" : name,
+                DeviceId = deviceId, Signature = string.IsNullOrWhiteSpace(signature) ? deviceId : signature
             };
             error = null;
             return true;
