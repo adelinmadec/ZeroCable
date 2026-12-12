@@ -1,0 +1,289 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Security;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using OpenCvSharp;
+using OpenCvSharp.Extensions;
+
+namespace ZeroCable
+{
+    internal sealed class PhoneQrConnection
+    {
+        public string Ip { get; init; }
+        public int Port { get; init; }
+        public string Ssid { get; init; }
+        public string Password { get; init; }
+        public string Name { get; init; }
+    }
+
+    internal sealed class PhoneQrHotspotScanner : Form
+    {
+        private readonly PictureBox _preview;
+        private readonly Label _status;
+        private readonly CancellationTokenSource _stop = new CancellationTokenSource();
+        private readonly Action<PhoneQrConnection> _connected;
+        private bool _connecting;
+
+        private PhoneQrHotspotScanner(Action<PhoneQrConnection> connected)
+        {
+            _connected = connected;
+            Text = "ZeroCable — Scanner le QR du téléphone";
+            Width = 760;
+            Height = 590;
+            StartPosition = FormStartPosition.CenterParent;
+            BackColor = Color.FromArgb(18, 24, 38);
+
+            _preview = new PictureBox {
+                Dock = DockStyle.Fill,
+                BackColor = Color.Black,
+                SizeMode = PictureBoxSizeMode.Zoom
+            };
+            _status = new Label {
+                Dock = DockStyle.Bottom,
+                Height = 64,
+                Text = "Placez le QR ZeroCable du téléphone devant la webcam.",
+                TextAlign = ContentAlignment.MiddleCenter,
+                ForeColor = Color.FromArgb(0, 240, 255),
+                BackColor = Color.FromArgb(18, 24, 38),
+                Font = new Font("Segoe UI", 11, FontStyle.Bold)
+            };
+            Controls.Add(_preview);
+            Controls.Add(_status);
+            Shown += async (s, e) => await ScanLoopAsync(_stop.Token);
+            FormClosing += (s, e) => _stop.Cancel();
+            FormClosed += (s, e) => {
+                _stop.Cancel();
+                _stop.Dispose();
+                var old = _preview.Image;
+                _preview.Image = null;
+                old?.Dispose();
+            };
+        }
+
+        public static void ShowScanner(IWin32Window owner, Action<PhoneQrConnection> connected)
+        {
+            using (var form = new PhoneQrHotspotScanner(connected))
+                form.ShowDialog(owner);
+        }
+
+        private async Task ScanLoopAsync(CancellationToken cancellationToken)
+        {
+            await Task.Run(async () =>
+            {
+                using (var camera = new VideoCapture(0))
+                using (var detector = new QRCodeDetector())
+                using (var frame = new Mat())
+                {
+                    if (!camera.IsOpened())
+                    {
+                        SetStatus("Webcam inaccessible. Vérifiez qu'elle n'est pas utilisée par une autre application.");
+                        return;
+                    }
+
+                    camera.FrameWidth = 1280;
+                    camera.FrameHeight = 720;
+                    while (!cancellationToken.IsCancellationRequested && !IsDisposed && !_connecting)
+                    {
+                        if (!camera.Read(frame) || frame.Empty())
+                        {
+                            await Task.Delay(80, cancellationToken).ConfigureAwait(false);
+                            continue;
+                        }
+
+                        string payload = detector.DetectAndDecode(frame, out Point2f[] points);
+                        Bitmap bitmap = BitmapConverter.ToBitmap(frame);
+                        PostFrame(bitmap);
+
+                        if (!string.IsNullOrWhiteSpace(payload))
+                        {
+                            if (!TryParsePayload(payload, out PhoneQrConnection connection, out string error))
+                            {
+                                SetStatus("QR non reconnu : " + error);
+                            }
+                            else
+                            {
+                                _connecting = true;
+                                SetStatus("QR lu. Connexion au hotspot « " + connection.Ssid + " »…");
+                                try
+                                {
+                                    await ConnectToPhoneAsync(connection, cancellationToken).ConfigureAwait(false);
+                                    if (!cancellationToken.IsCancellationRequested && !IsDisposed)
+                                    {
+                                        BeginInvoke(new Action(() => {
+                                            _status.Text = "Téléphone connecté. Ouverture de ZeroCable…";
+                                            _connected?.Invoke(connection);
+                                            Close();
+                                        }));
+                                    }
+                                }
+                                catch (Exception ex)
+                                {
+                                    _connecting = false;
+                                    SetStatus("Connexion impossible : " + ex.Message);
+                                    await Task.Delay(1800, cancellationToken).ConfigureAwait(false);
+                                }
+                            }
+                        }
+                        await Task.Delay(45, cancellationToken).ConfigureAwait(false);
+                    }
+                }
+            }, cancellationToken).ConfigureAwait(true);
+        }
+
+        private void PostFrame(Bitmap bitmap)
+        {
+            if (IsDisposed || !IsHandleCreated) { bitmap.Dispose(); return; }
+            try
+            {
+                BeginInvoke(new Action(() => {
+                    if (IsDisposed) { bitmap.Dispose(); return; }
+                    Image previous = _preview.Image;
+                    _preview.Image = bitmap;
+                    previous?.Dispose();
+                }));
+            }
+            catch { bitmap.Dispose(); }
+        }
+
+        private void SetStatus(string message)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try { BeginInvoke(new Action(() => { if (!IsDisposed) _status.Text = message; })); }
+            catch { }
+        }
+
+        private static bool TryParsePayload(string payload, out PhoneQrConnection connection, out string error)
+        {
+            connection = null;
+            error = "format attendu : zerocable://connect?ip=…&port=…&ssid=…&pass=…&name=…";
+            if (!Uri.TryCreate(payload.Trim(), UriKind.Absolute, out Uri uri) ||
+                !string.Equals(uri.Scheme, "zerocable", StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(uri.Host, "connect", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string part in uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+            {
+                int split = part.IndexOf('=');
+                if (split <= 0) continue;
+                string key = Uri.UnescapeDataString(part.Substring(0, split).Replace("+", " "));
+                string value = Uri.UnescapeDataString(part.Substring(split + 1).Replace("+", " "));
+                values[key] = value;
+            }
+
+            values.TryGetValue("ip", out string ipText);
+            values.TryGetValue("port", out string portText);
+            values.TryGetValue("ssid", out string ssid);
+            values.TryGetValue("pass", out string password);
+            values.TryGetValue("name", out string name);
+
+            if (!IPAddress.TryParse(ipText, out IPAddress ip) || !IsPrivateIPv4(ip))
+            { error = "adresse IP privée invalide."; return false; }
+            if (!int.TryParse(portText, out int port) || port < 1 || port > 65535)
+            { error = "port invalide."; return false; }
+            if (string.IsNullOrWhiteSpace(ssid) || ssid.Length > 32)
+            { error = "nom du hotspot absent ou invalide."; return false; }
+            if (string.IsNullOrEmpty(password) || password.Length < 8 || password.Length > 63)
+            { error = "mot de passe WPA2 invalide (8 à 63 caractères requis)."; return false; }
+
+            connection = new PhoneQrConnection {
+                Ip = ip.ToString(), Port = port, Ssid = ssid,
+                Password = password, Name = string.IsNullOrWhiteSpace(name) ? "Téléphone" : name
+            };
+            error = null;
+            return true;
+        }
+
+        private static bool IsPrivateIPv4(IPAddress ip)
+        {
+            if (ip.AddressFamily != AddressFamily.InterNetwork) return false;
+            byte[] b = ip.GetAddressBytes();
+            return b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) ||
+                   (b[0] == 192 && b[1] == 168);
+        }
+
+        private static async Task ConnectToPhoneAsync(PhoneQrConnection info, CancellationToken cancellationToken)
+        {
+            if (!OperatingSystem.IsWindows())
+                throw new InvalidOperationException("La connexion automatique au Wi-Fi est disponible sous Windows.");
+
+            string profileName = "ZeroCable-Phone";
+            string xml = $@"<?xml version=""1.0""?>
+<WLANProfile xmlns=""http://www.microsoft.com/networking/WLAN/profile/v1"">
+  <name>{SecurityElement.Escape(profileName)}</name>
+  <SSIDConfig><SSID><name>{SecurityElement.Escape(info.Ssid)}</name></SSID></SSIDConfig>
+  <connectionType>ESS</connectionType>
+  <connectionMode>auto</connectionMode>
+  <MSM><security>
+    <authEncryption><authentication>WPA2PSK</authentication><encryption>AES</encryption><useOneX>false</useOneX></authEncryption>
+    <sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>{SecurityElement.Escape(info.Password)}</keyMaterial></sharedKey>
+  </security></MSM>
+</WLANProfile>";
+
+            string profilePath = Path.Combine(Path.GetTempPath(), "zerocable-" + Guid.NewGuid().ToString("N") + ".xml");
+            try
+            {
+                await File.WriteAllTextAsync(profilePath, xml, new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
+                await RunNetshAsync(new[] { "wlan", "add", "profile", "filename=" + profilePath, "user=current" }, cancellationToken).ConfigureAwait(false);
+                await RunNetshAsync(new[] { "wlan", "connect", "name=" + profileName, "ssid=" + info.Ssid }, cancellationToken).ConfigureAwait(false);
+
+                DateTime deadline = DateTime.UtcNow.AddSeconds(65);
+                Exception lastError = null;
+                while (DateTime.UtcNow < deadline && !cancellationToken.IsCancellationRequested)
+                {
+                    try
+                    {
+                        using (var client = new TcpClient())
+                        {
+                            await client.ConnectAsync(IPAddress.Parse(info.Ip), info.Port)
+                                .WaitAsync(TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false);
+                            return;
+                        }
+                    }
+                    catch (Exception ex) when (ex is SocketException || ex is TimeoutException)
+                    {
+                        lastError = ex;
+                    }
+                    await Task.Delay(1000, cancellationToken).ConfigureAwait(false);
+                }
+                throw new TimeoutException("Le hotspot n'est pas joignable ou le serveur ZeroCable du téléphone ne répond pas. " +
+                    (lastError == null ? "" : lastError.Message));
+            }
+            finally
+            {
+                try { if (File.Exists(profilePath)) File.Delete(profilePath); } catch { }
+            }
+        }
+
+        private static async Task RunNetshAsync(string[] args, CancellationToken cancellationToken)
+        {
+            var start = new ProcessStartInfo {
+                FileName = "netsh",
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+            foreach (string arg in args) start.ArgumentList.Add(arg);
+
+            using (var process = Process.Start(start))
+            {
+                if (process == null) throw new InvalidOperationException("Impossible de lancer netsh.");
+                Task<string> stdout = process.StandardOutput.ReadToEndAsync();
+                Task<string> stderr = process.StandardError.ReadToEndAsync();
+                await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+                string output = (await stdout.ConfigureAwait(false)) + (await stderr.ConfigureAwait(false));
+                if (process.ExitCode != 0)
+                    throw new InvalidOperationException(string.IsNullOrWhiteSpace(output) ? "Échec de la commande Wi-Fi Windows." : output.Trim());
+            }
+        }
+    }
+}
