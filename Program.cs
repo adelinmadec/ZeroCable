@@ -441,6 +441,7 @@ namespace ZeroCable
                 Visible = true
             };
             _manualConnectBtn.FlatAppearance.BorderSize = 0;
+            _form.AcceptButton = _manualConnectBtn;
 
             _scanPhoneQrBtn = new Button {
                 Text = "📷 Scanner le QR du téléphone (webcam)",
@@ -598,46 +599,51 @@ namespace ZeroCable
             void LayoutPairingControls()
             {
                 int margin = 30;
-                int gap = 24;
                 int available = Math.Max(620, _loadingPanel.ClientSize.Width - margin * 2);
-                int leftWidth = Math.Max(300, (available - gap) * 48 / 100);
-                int rightWidth = Math.Max(300, available - gap - leftWidth);
+                int gap = 12;
                 int left = margin;
-                int right = left + leftWidth + gap;
                 int top = 112;
+
+                // Réserve à gauche le champ IP ET son bouton Connexion côte à côte.
+                // Les autres commandes restent regroupées dans la colonne de droite.
+                int actionColumnWidth = Math.Max(260, Math.Min(340, available * 38 / 100));
+                int leftGroupWidth = Math.Max(320, available - actionColumnWidth - 28);
+                int connectWidth = Math.Max(126, Math.Min(158, leftGroupWidth * 32 / 100));
+                int ipWidth = Math.Max(190, leftGroupWidth - connectWidth - gap);
+                int right = left + leftGroupWidth + 28;
 
                 // Statut WebView2 / connexion toujours visible en haut.
                 _status.Left = margin;
                 _status.Top = 24;
                 _status.Width = Math.Max(300, _loadingPanel.ClientSize.Width - margin * 2);
 
-                // Adresse IP large à gauche, trois actions alignées à droite.
                 _manualIpBox.Left = left;
                 _manualIpBox.Top = top;
-                _manualIpBox.Width = leftWidth;
+                _manualIpBox.Width = ipWidth;
                 _manualIpBox.Height = 42;
 
-                _manualConnectBtn.Left = right;
+                // Le bouton Connexion reste immédiatement à droite du champ IP.
+                _manualConnectBtn.Left = _manualIpBox.Right + gap;
                 _manualConnectBtn.Top = top;
-                _manualConnectBtn.Width = rightWidth;
+                _manualConnectBtn.Width = connectWidth;
                 _manualConnectBtn.Height = 42;
 
                 _scanPhoneQrBtn.Left = right;
-                _scanPhoneQrBtn.Top = top + 54;
-                _scanPhoneQrBtn.Width = rightWidth;
+                _scanPhoneQrBtn.Top = top;
+                _scanPhoneQrBtn.Width = actionColumnWidth;
                 _pcHotspotModeBtn.Left = right;
-                _pcHotspotModeBtn.Top = top + 108;
-                _pcHotspotModeBtn.Width = rightWidth;
+                _pcHotspotModeBtn.Top = top + 54;
+                _pcHotspotModeBtn.Width = actionColumnWidth;
                 _refreshPcQrBtn.Left = right;
-                _refreshPcQrBtn.Top = top + 162;
-                _refreshPcQrBtn.Width = rightWidth;
+                _refreshPcQrBtn.Top = top + 108;
+                _refreshPcQrBtn.Width = actionColumnWidth;
                 _refreshPcQrBtn.Visible = _pcHotspotMode;
 
                 _retryBtn.Left = right;
-                _retryBtn.Top = top + (_pcHotspotMode ? 208 : 162);
-                _retryBtn.Width = rightWidth;
+                _retryBtn.Top = top + (_pcHotspotMode ? 154 : 108);
+                _retryBtn.Width = actionColumnWidth;
 
-                // QR code placé directement sous la barre de saisie IP.
+                // QR code placé directement sous le champ IP.
                 _qrPanel.Left = left;
                 _qrPanel.Top = _manualIpBox.Bottom + 14;
                 _qrPanel.Visible = true;
@@ -682,6 +688,15 @@ namespace ZeroCable
                 KeepPairingUiOnTop();
                 _qrPicture.Refresh();
                 _qrPanel.Refresh();
+
+                // À l'ouverture, le curseur est déjà dans le champ IP.
+                // Ctrl+A permet de remplacer immédiatement l'adresse proposée.
+                _form.BeginInvoke(new Action(() =>
+                {
+                    if (_manualIpBox == null || _manualIpBox.IsDisposed || !_manualIpBox.Visible) return;
+                    _manualIpBox.Focus();
+                    _manualIpBox.SelectAll();
+                }));
             };
 
             _form.Resize += (s, e) =>
