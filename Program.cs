@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -62,6 +63,9 @@ namespace ZeroCable
         static bool _isDownloadPanelOpen = false;
         static TcpListener _registrationListener;
         static PictureBox _qrPicture;
+        static PictureBox _brandLogo;
+        static System.Windows.Forms.Timer _logoSweepTimer;
+        static float _logoSweepX = -120f;
         static Label _qrInfo;
         static Panel _qrPanel;
         static System.Windows.Forms.Timer _qrFallbackTimer;
@@ -102,7 +106,7 @@ namespace ZeroCable
             _qrFallbackTimer.Start();
             StartAutoDiscovery();
             StartKnownPhoneReconnectMonitor();
-            _form.FormClosing += (sender, args) => StopNetworkListeners();
+            _form.FormClosing += (sender, args) => { try { _logoSweepTimer?.Stop(); _logoSweepTimer?.Dispose(); } catch { } StopNetworkListeners(); };
             Application.Run(_form);
         }
 
@@ -444,6 +448,36 @@ namespace ZeroCable
                    (b[0] == 192 && b[1] == 168);
         }
 
+        static void DrawLogoLightSweep(Graphics graphics, Rectangle bounds)
+        {
+            if (bounds.Width <= 0 || bounds.Height <= 0) return;
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            graphics.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceOver;
+
+            float x = _logoSweepX;
+            PointF[] beam = {
+                new PointF(x - 34f, 0f),
+                new PointF(x + 8f, 0f),
+                new PointF(x + 104f, bounds.Height),
+                new PointF(x + 62f, bounds.Height)
+            };
+            using (var path = new GraphicsPath())
+            {
+                path.AddPolygon(beam);
+                using (var glow = new PathGradientBrush(path))
+                {
+                    glow.CenterColor = Color.FromArgb(72, 130, 245, 255);
+                    glow.SurroundColors = new[] { Color.FromArgb(0, 0, 210, 255) };
+                    graphics.FillPath(glow, path);
+                }
+            }
+
+            using (var pen = new Pen(Color.FromArgb(145, 190, 250, 255), 2.2f))
+                graphics.DrawLine(pen, x + 2f, 0f, x + 98f, bounds.Height);
+            using (var pen = new Pen(Color.FromArgb(70, 0, 220, 255), 7f))
+                graphics.DrawLine(pen, x - 3f, 0f, x + 93f, bounds.Height);
+        }
+
         static void BuildUI()
         {
             _form = new Form {
@@ -487,6 +521,23 @@ namespace ZeroCable
                     _manualConnectBtn.PerformClick();
                 }
             };
+
+            // Logo de marque intégré à l'application : il reste visible hors connexion.
+            _brandLogo = new PictureBox {
+                Size = new Size(390, 216),
+                BackColor = Color.Transparent,
+                SizeMode = PictureBoxSizeMode.Zoom,
+                TabStop = false
+            };
+            using (Stream logoStream = typeof(Program).Assembly.GetManifestResourceStream("ZeroCable.Assets.Brand.ARLYX.png"))
+            {
+                if (logoStream != null)
+                {
+                    using (Image loadedLogo = Image.FromStream(logoStream))
+                        _brandLogo.Image = new Bitmap(loadedLogo);
+                }
+            }
+            _brandLogo.Paint += (sender, args) => DrawLogoLightSweep(args.Graphics, _brandLogo.ClientRectangle);
 
             _manualConnectBtn = new Button {
                 Text = "🔗 Connecter",
@@ -620,6 +671,7 @@ namespace ZeroCable
             _loadingPanel.Controls.Add(_status);
             _loadingPanel.Controls.Add(_manualIpBox);
             _loadingPanel.Controls.Add(_manualConnectBtn);
+            _loadingPanel.Controls.Add(_brandLogo);
             _loadingPanel.Controls.Add(_scanPhoneQrBtn);
             _loadingPanel.Controls.Add(_pcHotspotModeBtn);
             _loadingPanel.Controls.Add(_refreshPcQrBtn);
@@ -701,10 +753,17 @@ namespace ZeroCable
                 _retryBtn.Top = top + (_pcHotspotMode ? 154 : 108);
                 _retryBtn.Width = actionColumnWidth;
 
-                // QR code placé directement sous le champ IP.
-                _qrPanel.Left = left;
-                _qrPanel.Top = _manualIpBox.Bottom + 14;
-                _qrPanel.Visible = true;
+                // Logo centré juste sous la zone de saisie IP et son bouton.
+                int logoWidth = Math.Min(390, Math.Max(250, leftGroupWidth - 20));
+                _brandLogo.Size = new Size(logoWidth, (int)(logoWidth / 1.81));
+                _brandLogo.Left = left + (leftGroupWidth - _brandLogo.Width) / 2;
+                _brandLogo.Top = _manualIpBox.Bottom + 16;
+                _brandLogo.Visible = true;
+
+                // Le QR du PC n'apparaît que lorsque l'utilisateur active le mode hotspot PC.
+                _qrPanel.Left = left + (leftGroupWidth - _qrPanel.Width) / 2;
+                _qrPanel.Top = _brandLogo.Bottom + 12;
+                _qrPanel.Visible = _pcHotspotMode;
             }
             _loadingPanel.Resize += (s, e) => LayoutPairingControls();
             LayoutPairingControls();
@@ -718,7 +777,7 @@ namespace ZeroCable
                 if (_loadingPanel == null || _loadingPanel.IsDisposed || _phonePageConnected) return;
                 _loadingPanel.Visible = true;
                 _loadingPanel.BringToFront();
-                _qrPanel.Visible = true;
+                _qrPanel.Visible = _pcHotspotMode;
                 _qrPicture.Visible = true;
                 _qrInfo.Visible = true;
                 _qrPanel.BringToFront();
@@ -741,11 +800,22 @@ namespace ZeroCable
                 // Le QR PC est préparé pour le mode inversé, mais reste masqué
                 // tant que l'utilisateur n'a pas choisi ce mode.
                 SetupPcQr();
-                _qrPanel.Visible = true;
+                _qrPanel.Visible = _pcHotspotMode;
                 LayoutPairingControls();
                 KeepPairingUiOnTop();
                 _qrPicture.Refresh();
                 _qrPanel.Refresh();
+
+                // Balayage lumineux cyan continu sur le logo.
+                _logoSweepTimer = new System.Windows.Forms.Timer { Interval = 30 };
+                _logoSweepTimer.Tick += (sender, args) =>
+                {
+                    if (_brandLogo == null || _brandLogo.IsDisposed || !_brandLogo.Visible) return;
+                    _logoSweepX += Math.Max(5f, _brandLogo.Width / 48f);
+                    if (_logoSweepX > _brandLogo.Width + 120f) _logoSweepX = -120f;
+                    _brandLogo.Invalidate();
+                };
+                _logoSweepTimer.Start();
 
                 // À l'ouverture, le curseur est déjà dans le champ IP.
                 // Ctrl+A permet de remplacer immédiatement l'adresse proposée.
