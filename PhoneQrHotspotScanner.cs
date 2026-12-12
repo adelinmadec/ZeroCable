@@ -262,8 +262,10 @@ namespace ZeroCable
             { error = "identifiant permanent du téléphone absent (deviceId)."; return false; }
             if (string.IsNullOrWhiteSpace(ssid) || ssid.Length > 32)
             { error = "nom du hotspot absent ou invalide."; return false; }
-            if (string.IsNullOrEmpty(password) || password.Length < 8 || password.Length > 63)
-            { error = "mot de passe WPA2 invalide (8 à 63 caractères requis)."; return false; }
+            // Un mot de passe vide signifie un hotspot ouvert.
+            // Si un mot de passe est fourni, on exige une clé WPA2 valide.
+            if (!string.IsNullOrEmpty(password) && (password.Length < 8 || password.Length > 63))
+            { error = "mot de passe WPA2 invalide (8 à 63 caractères requis), ou laissez-le vide pour un réseau ouvert."; return false; }
 
             connection = new PhoneQrConnection {
                 Ip = ip.ToString(), Port = port, Ssid = ssid,
@@ -288,15 +290,37 @@ namespace ZeroCable
                 throw new InvalidOperationException("La connexion automatique au Wi-Fi est disponible sous Windows.");
 
             string profileName = "ZeroCable-Phone";
+            string escapedProfileName = SecurityElement.Escape(profileName);
+            string escapedSsid = SecurityElement.Escape(info.Ssid);
+            bool openNetwork = string.IsNullOrEmpty(info.Password);
+
+            // Windows exige authentication=open/encryption=none pour un réseau
+            // sans mot de passe. Pour un hotspot protégé, on utilise WPA2-Personal/AES.
+            string securityXml = openNetwork
+                ? @"<authEncryption>
+                    <authentication>open</authentication>
+                    <encryption>none</encryption>
+                    <useOneX>false</useOneX>
+                   </authEncryption>"
+                : $@"<authEncryption>
+                    <authentication>WPA2PSK</authentication>
+                    <encryption>AES</encryption>
+                    <useOneX>false</useOneX>
+                   </authEncryption>
+                   <sharedKey>
+                    <keyType>passPhrase</keyType>
+                    <protected>false</protected>
+                    <keyMaterial>{SecurityElement.Escape(info.Password)}</keyMaterial>
+                   </sharedKey>";
+
             string xml = $@"<?xml version=""1.0""?>
 <WLANProfile xmlns=""http://www.microsoft.com/networking/WLAN/profile/v1"">
-  <name>{SecurityElement.Escape(profileName)}</name>
-  <SSIDConfig><SSID><name>{SecurityElement.Escape(info.Ssid)}</name></SSID></SSIDConfig>
+  <name>{escapedProfileName}</name>
+  <SSIDConfig><SSID><name>{escapedSsid}</name></SSID></SSIDConfig>
   <connectionType>ESS</connectionType>
-  <connectionMode>auto</connectionMode>
+  <connectionMode>manual</connectionMode>
   <MSM><security>
-    <authEncryption><authentication>WPA2PSK</authentication><encryption>AES</encryption><useOneX>false</useOneX></authEncryption>
-    <sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>{SecurityElement.Escape(info.Password)}</keyMaterial></sharedKey>
+    {securityXml}
   </security></MSM>
 </WLANProfile>";
 
