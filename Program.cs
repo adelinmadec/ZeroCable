@@ -565,12 +565,12 @@ namespace ZeroCable
             _scanPhoneQrBtn.Click += (s, e) => {
                 _scanPhoneQrBtn.Enabled = false;
                 try {
-                    PhoneQrHotspotScanner.ShowScanner(_form, connection => {
+                    PhoneQrHotspotScanner.ShowScanner(_form, async connection => {
                         SaveIpToMemory(connection.Ip, connection.Port);
                         SavePhoneIdentity(connection.DeviceId, connection.Signature, connection.Name, connection.Ip, connection.Port);
-                        _status.Text = $"Téléphone {connection.Name} connecté : {connection.Ip}:{connection.Port}";
-                        _status.ForeColor = Color.LimeGreen;
-                        LoadPage(connection.Ip, connection.Port);
+                        _status.Text = $"Téléphone {connection.Name} détecté : chargement de la page…";
+                        _status.ForeColor = Color.Orange;
+                        return await LoadPageAndWaitAsync(connection.Ip, connection.Port);
                     });
                 } finally {
                     if (!_form.IsDisposed) _scanPhoneQrBtn.Enabled = true;
@@ -1613,6 +1613,26 @@ namespace ZeroCable
                     }
                 }
             } catch { return false; }
+        }
+
+        // Attend la confirmation WebView2 : le scanner ne se ferme qu'après le chargement réel.
+        static async Task<bool> LoadPageAndWaitAsync(string host, int port)
+        {
+            LoadPage(host, port);
+            for (int attempt = 0; attempt < 300; attempt++)
+            {
+                if (_form == null || _form.IsDisposed) return false;
+                if (_phonePageConnected) return true;
+                if (_retryBtn != null && _retryBtn.Visible) return false;
+                await Task.Delay(100);
+            }
+
+            if (_status != null && !_status.IsDisposed)
+            {
+                _status.Text = "Délai dépassé : la page du téléphone ne s'est pas ouverte. Vous pouvez réessayer.";
+                _status.ForeColor = Color.OrangeRed;
+            }
+            return false;
         }
 
         static void LoadPage(string host, int port)
