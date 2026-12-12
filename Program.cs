@@ -27,6 +27,7 @@ namespace ZeroCable
         static Panel _loadingPanel;
         static TextBox _manualIpBox;
         static Button _manualConnectBtn;
+        static Button _scanPhoneQrBtn;
         static Button _retryBtn;
         static int _connectedPort = 8080;
 
@@ -362,6 +363,29 @@ namespace ZeroCable
             };
             _manualConnectBtn.FlatAppearance.BorderSize = 0;
 
+            _scanPhoneQrBtn = new Button {
+                Text = "📷 Scanner le QR du téléphone (webcam)",
+                Size = new Size(310, 36),
+                BackColor = Color.FromArgb(0, 110, 150),
+                ForeColor = Color.White,
+                FlatStyle = FlatStyle.Flat,
+                Font = new Font("Segoe UI", 10, FontStyle.Bold)
+            };
+            _scanPhoneQrBtn.FlatAppearance.BorderSize = 0;
+            _scanPhoneQrBtn.Click += (s, e) => {
+                _scanPhoneQrBtn.Enabled = false;
+                try {
+                    PhoneQrHotspotScanner.ShowScanner(_form, connection => {
+                        SaveIpToMemory(connection.Ip, connection.Port);
+                        _status.Text = $"Téléphone {connection.Name} connecté : {connection.Ip}:{connection.Port}";
+                        _status.ForeColor = Color.LimeGreen;
+                        LoadPage(connection.Ip, connection.Port);
+                    });
+                } finally {
+                    if (!_form.IsDisposed) _scanPhoneQrBtn.Enabled = true;
+                }
+            };
+
             _retryBtn = new Button {
                 Text = "↻  Relancer la recherche automatique",
                 Location = new Point(Math.Max(20, (_form.ClientSize.Width - 460) / 2), 330),
@@ -402,6 +426,7 @@ namespace ZeroCable
             _loadingPanel.Controls.Add(_status);
             _loadingPanel.Controls.Add(_manualIpBox);
             _loadingPanel.Controls.Add(_manualConnectBtn);
+            _loadingPanel.Controls.Add(_scanPhoneQrBtn);
             _loadingPanel.Controls.Add(_retryBtn);
             _form.Controls.Add(_loadingPanel);
             _loadingPanel.BringToFront();
@@ -440,10 +465,12 @@ namespace ZeroCable
                 _status.Width = Math.Max(300, _loadingPanel.ClientSize.Width - 40);
                 _manualIpBox.Left = centerX - 175;
                 _manualConnectBtn.Left = centerX + 35;
+                _scanPhoneQrBtn.Left = centerX - (_scanPhoneQrBtn.Width / 2);
+                _scanPhoneQrBtn.Top = _manualIpBox.Bottom + 12;
                 _retryBtn.Left = centerX - 230;
                 _qrPanel.Left = centerX - (_qrPanel.Width / 2);
                 // Conserve le QR dans la zone visible même sur les écrans peu hauts.
-                int desiredTop = _manualIpBox.Bottom + 12;
+                int desiredTop = _scanPhoneQrBtn.Bottom + 12;
                 int maxTop = Math.Max(120, _loadingPanel.ClientSize.Height - _qrPanel.Height - 12);
                 _qrPanel.Top = Math.Min(desiredTop, maxTop);
             }
