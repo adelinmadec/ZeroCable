@@ -76,8 +76,10 @@ namespace ZeroCable
 
         private async Task ScanLoopAsync(CancellationToken cancellationToken)
         {
-            await Task.Run(async () =>
+            try
             {
+                await Task.Run(async () =>
+                {
                 using (var camera = new VideoCapture(0))
                 using (var detector = new QRCodeDetector())
                 using (var frame = new Mat())
@@ -135,7 +137,10 @@ namespace ZeroCable
                         await Task.Delay(45, cancellationToken).ConfigureAwait(false);
                     }
                 }
-            }, cancellationToken).ConfigureAwait(true);
+                }, cancellationToken).ConfigureAwait(true);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { SetStatus("Erreur webcam : " + ex.Message); }
         }
 
         private void PostFrame(Bitmap bitmap)
