@@ -290,39 +290,7 @@ namespace ZeroCable
                 throw new InvalidOperationException("La connexion automatique au Wi-Fi est disponible sous Windows.");
 
             string profileName = "ZeroCable-Phone";
-            string escapedProfileName = SecurityElement.Escape(profileName);
-            string escapedSsid = SecurityElement.Escape(info.Ssid);
-            bool openNetwork = string.IsNullOrEmpty(info.Password);
-
-            // Windows exige authentication=open/encryption=none pour un réseau
-            // sans mot de passe. Pour un hotspot protégé, on utilise WPA2-Personal/AES.
-            string securityXml = openNetwork
-                ? @"<authEncryption>
-                    <authentication>open</authentication>
-                    <encryption>none</encryption>
-                    <useOneX>false</useOneX>
-                   </authEncryption>"
-                : $@"<authEncryption>
-                    <authentication>WPA2PSK</authentication>
-                    <encryption>AES</encryption>
-                    <useOneX>false</useOneX>
-                   </authEncryption>
-                   <sharedKey>
-                    <keyType>passPhrase</keyType>
-                    <protected>false</protected>
-                    <keyMaterial>{SecurityElement.Escape(info.Password)}</keyMaterial>
-                   </sharedKey>";
-
-            string xml = $@"<?xml version=""1.0""?>
-<WLANProfile xmlns=""http://www.microsoft.com/networking/WLAN/profile/v1"">
-  <name>{escapedProfileName}</name>
-  <SSIDConfig><SSID><name>{escapedSsid}</name></SSID></SSIDConfig>
-  <connectionType>ESS</connectionType>
-  <connectionMode>manual</connectionMode>
-  <MSM><security>
-    {securityXml}
-  </security></MSM>
-</WLANProfile>";
+            string xml = BuildWlanProfileXml(profileName, info.Ssid, info.Password);
 
             string profilePath = Path.Combine(Path.GetTempPath(), "zerocable-" + Guid.NewGuid().ToString("N") + ".xml");
             try
@@ -357,6 +325,62 @@ namespace ZeroCable
             {
                 try { if (File.Exists(profilePath)) File.Delete(profilePath); } catch { }
             }
+        }
+
+        /// <summary>
+        /// Construit un profil WLAN Windows pour un hotspot ouvert ou protégé par WPA2.
+        /// Les valeurs dynamiques sont échappées pour rester valides dans le XML.
+        /// </summary>
+        private static string BuildWlanProfileXml(string profileName, string ssid, string password)
+        {
+            if (string.IsNullOrWhiteSpace(ssid))
+                throw new ArgumentException("Le SSID ne peut pas être vide.", nameof(ssid));
+
+            string profileNameEscaped = SecurityElement.Escape(profileName ?? "ZeroCable-Phone");
+            string ssidEscaped = SecurityElement.Escape(ssid);
+            bool openNetwork = string.IsNullOrWhiteSpace(password);
+
+            string securityXml;
+            if (openNetwork)
+            {
+                securityXml = @"<authEncryption>
+                    <authentication>open</authentication>
+                    <encryption>none</encryption>
+                    <useOneX>false</useOneX>
+                </authEncryption>";
+            }
+            else
+            {
+                if (password.Length < 8 || password.Length > 63)
+                    throw new ArgumentException("Le mot de passe WPA2 doit contenir entre 8 et 63 caractères.", nameof(password));
+
+                string passwordEscaped = SecurityElement.Escape(password);
+                securityXml = $@"<authEncryption>
+                    <authentication>WPA2PSK</authentication>
+                    <encryption>AES</encryption>
+                    <useOneX>false</useOneX>
+                </authEncryption>
+                <sharedKey>
+                    <keyType>passPhrase</keyType>
+                    <protected>false</protected>
+                    <keyMaterial>{passwordEscaped}</keyMaterial>
+                </sharedKey>";
+            }
+
+            return $@"<?xml version=""1.0""?>
+<WLANProfile xmlns=""http://www.microsoft.com/networking/WLAN/profile/v1"">
+    <name>{profileNameEscaped}</name>
+    <SSIDConfig>
+        <SSID><name>{ssidEscaped}</name></SSID>
+    </SSIDConfig>
+    <connectionType>ESS</connectionType>
+    <connectionMode>manual</connectionMode>
+    <MSM>
+        <security>
+            {securityXml}
+        </security>
+    </MSM>
+</WLANProfile>";
         }
 
         private static async Task RunNetshAsync(string[] args, CancellationToken cancellationToken)
