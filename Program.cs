@@ -28,6 +28,9 @@ namespace ZeroCable
         static TextBox _manualIpBox;
         static Button _manualConnectBtn;
         static Button _scanPhoneQrBtn;
+        static Button _pcHotspotModeBtn;
+        static Button _refreshPcQrBtn;
+        static bool _pcHotspotMode = false;
         static Button _retryBtn;
         static int _connectedPort = 8080;
 
@@ -71,11 +74,11 @@ namespace ZeroCable
             _qrFallbackTimer.Tick += (sender, args) =>
             {
                 _qrFallbackTimer.Stop();
-                if (Volatile.Read(ref _connectionClaimed) == 0 && _qrPanel != null)
+                if (Volatile.Read(ref _connectionClaimed) == 0 && _qrPanel != null && _pcHotspotMode)
                 {
                     _qrPanel.Visible = true;
                     _qrPanel.BringToFront();
-                    _qrInfo.Text = "Aucune détection automatique. Scannez le QR avec ZeroCable Android.";
+                    _qrInfo.Text = "En mode PC hotspot : connectez le téléphone au Wi-Fi du PC, puis scannez ce QR.";
                 }
             };
             _qrFallbackTimer.Start();
@@ -386,6 +389,52 @@ namespace ZeroCable
                 }
             };
 
+            _pcHotspotModeBtn = new Button {
+                Text = "Mode inversé : utiliser le PC comme point d'accès Wi-Fi",
+                Size = new Size(430, 36),
+                BackColor = Color.FromArgb(45, 75, 105),
+                ForeColor = Color.White,
+                FlatStyle = FlatStyle.Flat,
+                Font = new Font("Segoe UI", 10, FontStyle.Bold)
+            };
+            _pcHotspotModeBtn.FlatAppearance.BorderColor = Color.FromArgb(0, 190, 220);
+            _pcHotspotModeBtn.Click += (s, e) => {
+                _pcHotspotMode = true;
+                _qrPanel.Visible = true;
+                _qrInfo.Text = "Activez le Point d'accès mobile Windows, connectez le téléphone à son Wi-Fi, puis actualisez le QR.";
+                try {
+                    Process.Start(new ProcessStartInfo {
+                        FileName = "ms-settings:network-mobilehotspot",
+                        UseShellExecute = true
+                    });
+                } catch (Exception ex) {
+                    _status.Text = "Ouvrez Paramètres > Réseau et Internet > Point d'accès mobile : " + ex.Message;
+                }
+                SetupPcQr();
+                LayoutPairingControls();
+                _qrPanel.BringToFront();
+            };
+
+            _refreshPcQrBtn = new Button {
+                Text = "↻ Actualiser le QR du PC après activation du hotspot",
+                Size = new Size(430, 32),
+                BackColor = Color.FromArgb(28, 52, 75),
+                ForeColor = Color.White,
+                FlatStyle = FlatStyle.Flat,
+                Font = new Font("Segoe UI", 9, FontStyle.Bold),
+                Visible = false
+            };
+            _refreshPcQrBtn.FlatAppearance.BorderColor = Color.FromArgb(0, 190, 220);
+            _refreshPcQrBtn.Click += (s, e) => {
+                _pcHotspotMode = true;
+                SetupPcQr();
+                _qrPanel.Visible = true;
+                _qrInfo.Text = "Connectez le téléphone au Wi-Fi du PC, puis scannez ce QR depuis ZeroCable Android.";
+                _status.Text = "Mode inversé actif : le PC fournit le Wi-Fi.";
+                _status.ForeColor = Color.FromArgb(0, 240, 255);
+                _qrPanel.BringToFront();
+            };
+
             _retryBtn = new Button {
                 Text = "↻  Relancer la recherche automatique",
                 Location = new Point(Math.Max(20, (_form.ClientSize.Width - 460) / 2), 330),
@@ -427,6 +476,8 @@ namespace ZeroCable
             _loadingPanel.Controls.Add(_manualIpBox);
             _loadingPanel.Controls.Add(_manualConnectBtn);
             _loadingPanel.Controls.Add(_scanPhoneQrBtn);
+            _loadingPanel.Controls.Add(_pcHotspotModeBtn);
+            _loadingPanel.Controls.Add(_refreshPcQrBtn);
             _loadingPanel.Controls.Add(_retryBtn);
             _form.Controls.Add(_loadingPanel);
             _loadingPanel.BringToFront();
@@ -437,7 +488,7 @@ namespace ZeroCable
                 Location = new Point(Math.Max(10, (_form.ClientSize.Width - 230) / 2), 350),
                 BackColor = Color.FromArgb(25, 36, 54),
                 Anchor = AnchorStyles.Top,
-                Visible = true
+                Visible = false
             };
             _qrPicture = new PictureBox {
                 Location = new Point(30, 8), Size = new Size(170, 170),
@@ -467,10 +518,15 @@ namespace ZeroCable
                 _manualConnectBtn.Left = centerX + 35;
                 _scanPhoneQrBtn.Left = centerX - (_scanPhoneQrBtn.Width / 2);
                 _scanPhoneQrBtn.Top = _manualIpBox.Bottom + 12;
+                _pcHotspotModeBtn.Left = centerX - (_pcHotspotModeBtn.Width / 2);
+                _pcHotspotModeBtn.Top = _scanPhoneQrBtn.Bottom + 8;
+                _refreshPcQrBtn.Left = centerX - (_refreshPcQrBtn.Width / 2);
+                _refreshPcQrBtn.Top = _pcHotspotModeBtn.Bottom + 6;
+                _refreshPcQrBtn.Visible = _pcHotspotMode;
                 _retryBtn.Left = centerX - 230;
                 _qrPanel.Left = centerX - (_qrPanel.Width / 2);
                 // Conserve le QR dans la zone visible même sur les écrans peu hauts.
-                int desiredTop = _scanPhoneQrBtn.Bottom + 12;
+                int desiredTop = (_pcHotspotMode ? _refreshPcQrBtn.Bottom : _pcHotspotModeBtn.Bottom) + 10;
                 int maxTop = Math.Max(120, _loadingPanel.ClientSize.Height - _qrPanel.Height - 12);
                 _qrPanel.Top = Math.Min(desiredTop, maxTop);
             }
@@ -486,12 +542,14 @@ namespace ZeroCable
                 if (_loadingPanel == null || _loadingPanel.IsDisposed || _phonePageConnected) return;
                 _loadingPanel.Visible = true;
                 _loadingPanel.BringToFront();
-                _qrPanel.Visible = true;
-                _qrPicture.Visible = true;
-                _qrInfo.Visible = true;
+                _qrPanel.Visible = _pcHotspotMode;
+                _qrPicture.Visible = _pcHotspotMode;
+                _qrInfo.Visible = _pcHotspotMode;
                 _qrPanel.BringToFront();
                 _manualIpBox.Visible = true;
                 _manualConnectBtn.Visible = true;
+                _scanPhoneQrBtn.Visible = true;
+                _pcHotspotModeBtn.Visible = true;
                 _manualIpBox.BringToFront();
                 _manualConnectBtn.BringToFront();
             }
@@ -504,9 +562,10 @@ namespace ZeroCable
 
             _form.Shown += (s, e) =>
             {
-                // Le QR est régénéré après l'affichage de la fenêtre, puis
-                // les deux méthodes de connexion restent proposées ensemble.
+                // Le QR PC est préparé pour le mode inversé, mais reste masqué
+                // tant que l'utilisateur n'a pas choisi ce mode.
                 SetupPcQr();
+                _qrPanel.Visible = _pcHotspotMode;
                 LayoutPairingControls();
                 KeepPairingUiOnTop();
                 _qrPicture.Refresh();
