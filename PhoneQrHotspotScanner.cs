@@ -105,8 +105,8 @@ namespace ZeroCable
                 {
                     if (!camera.IsOpened())
                     {
-                        SetStatus("Webcam inaccessible. Vérifiez les autorisations Windows et qu'une autre application ne l'utilise pas. Cliquez sur le bouton ci-dessous.");
-                        return;
+                        SetStatus("Webcam inaccessible. Nouvelle tentative automatique dans 2 secondes… Vérifiez aussi les autorisations Windows.");
+                        throw new IOException("Webcam inaccessible ou déjà utilisée.");
                     }
 
                     camera.FrameWidth = 1280;
@@ -176,8 +176,20 @@ namespace ZeroCable
             catch (OperationCanceledException) { }
             catch (Exception ex)
             {
+                if (cancellationToken.IsCancellationRequested || IsDisposed) return;
+
                 string detail = ex.GetBaseException()?.Message ?? ex.Message;
-                SetStatus("Erreur webcam/OpenCV : " + detail + " | Vérifiez les composants natifs et les autorisations Windows.");
+                SetStatus("Échec du scan : " + detail + " | Nouvelle tentative automatique dans 2 secondes…");
+
+                // Un échec temporaire de la webcam/OpenCV ne doit pas arrêter le jumelage.
+                // La prochaine tentative recrée la capture et le détecteur QR depuis zéro.
+                try
+                {
+                    await Task.Delay(2000, cancellationToken).ConfigureAwait(true);
+                    if (!cancellationToken.IsCancellationRequested && !IsDisposed)
+                        await ScanLoopAsync(cancellationToken).ConfigureAwait(true);
+                }
+                catch (OperationCanceledException) { }
             }
         }
 
