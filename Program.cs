@@ -400,19 +400,19 @@ namespace ZeroCable
             _loadingPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(18, 24, 38) };
 
             _status = new Label {
-                Text = "Initialisation...",
-                Location = new Point(0, 200),
-                Width = Screen.PrimaryScreen.Bounds.Width,
-                Height = 50,
+                Text = "Initialisation de ZeroCable…",
+                Location = new Point(20, 24),
+                Width = Math.Max(300, _form.ClientSize.Width - 40),
+                Height = 54,
                 TextAlign = ContentAlignment.MiddleCenter,
                 ForeColor = Color.FromArgb(0, 240, 255),
                 Font = new Font("Segoe UI", 16, FontStyle.Bold)
             };
 
             _manualIpBox = new ComboBox {
-                Location = new Point(280, 210),
-                Size = new Size(200, 28),
-                Font = new Font("Consolas", 11),
+                Location = new Point(30, 120),
+                Size = new Size(420, 42),
+                Font = new Font("Consolas", 14, FontStyle.Bold),
                 ForeColor = Color.FromArgb(0, 240, 255),
                 BackColor = Color.FromArgb(10, 14, 23),
                 DropDownStyle = ComboBoxStyle.DropDown,
@@ -432,8 +432,8 @@ namespace ZeroCable
 
             _manualConnectBtn = new Button {
                 Text = "🔗 Connecter",
-                Location = new Point(490, 210),
-                Size = new Size(140, 28),
+                Location = new Point(500, 120),
+                Size = new Size(210, 42),
                 ForeColor = Color.White,
                 BackColor = Color.FromArgb(0, 140, 200),
                 FlatStyle = FlatStyle.Flat,
@@ -444,7 +444,7 @@ namespace ZeroCable
 
             _scanPhoneQrBtn = new Button {
                 Text = "📷 Scanner le QR du téléphone (webcam)",
-                Size = new Size(310, 36),
+                Size = new Size(340, 42),
                 BackColor = Color.FromArgb(0, 110, 150),
                 ForeColor = Color.White,
                 FlatStyle = FlatStyle.Flat,
@@ -467,8 +467,8 @@ namespace ZeroCable
             };
 
             _pcHotspotModeBtn = new Button {
-                Text = "Mode inversé : utiliser le PC comme point d'accès Wi-Fi",
-                Size = new Size(430, 36),
+                Text = "Créer le point d’accès Wi-Fi du PC",
+                Size = new Size(340, 42),
                 BackColor = Color.FromArgb(45, 75, 105),
                 ForeColor = Color.White,
                 FlatStyle = FlatStyle.Flat,
@@ -493,8 +493,8 @@ namespace ZeroCable
             };
 
             _refreshPcQrBtn = new Button {
-                Text = "↻ Actualiser le QR du PC après activation du hotspot",
-                Size = new Size(430, 32),
+                Text = "↻ Actualiser le QR du PC",
+                Size = new Size(340, 38),
                 BackColor = Color.FromArgb(28, 52, 75),
                 ForeColor = Color.White,
                 FlatStyle = FlatStyle.Flat,
@@ -514,9 +514,9 @@ namespace ZeroCable
 
             _retryBtn = new Button {
                 Text = "🔎 Connexion automatique — rechercher le téléphone",
-                Location = new Point(Math.Max(20, (_form.ClientSize.Width - 460) / 2), 330),
-                Width = 460,
-                Height = 38,
+                Location = new Point(500, 320),
+                Width = 340,
+                Height = 40,
                 BackColor = Color.FromArgb(35, 55, 78),
                 ForeColor = Color.White,
                 FlatStyle = FlatStyle.Flat,
@@ -570,19 +570,19 @@ namespace ZeroCable
 
             // QR juste sous la saisie IP : l'utilisateur choisit la saisie ou le scan.
             _qrPanel = new Panel {
-                Size = new Size(230, 215),
-                Location = new Point(Math.Max(10, (_form.ClientSize.Width - 230) / 2), 350),
+                Size = new Size(260, 270),
+                Location = new Point(30, 180),
                 BackColor = Color.FromArgb(25, 36, 54),
                 Anchor = AnchorStyles.Top,
                 Visible = false
             };
             _qrPicture = new PictureBox {
-                Location = new Point(30, 8), Size = new Size(170, 170),
+                Location = new Point(25, 10), Size = new Size(210, 210),
                 BackColor = Color.White, SizeMode = PictureBoxSizeMode.Zoom,
                 Visible = true
             };
             _qrInfo = new Label {
-                Location = new Point(8, 180), Size = new Size(214, 30),
+                Location = new Point(8, 224), Size = new Size(244, 38),
                 ForeColor = Color.FromArgb(0, 240, 255),
                 Font = new Font("Segoe UI", 9, FontStyle.Bold),
                 TextAlign = ContentAlignment.MiddleCenter,
@@ -597,25 +597,50 @@ namespace ZeroCable
             // le champ IP, le bouton et le QR restent centrés et visibles.
             void LayoutPairingControls()
             {
-                int centerX = _loadingPanel.ClientSize.Width / 2;
-                _status.Left = 20;
-                _status.Width = Math.Max(300, _loadingPanel.ClientSize.Width - 40);
-                _manualIpBox.Left = centerX - 175;
-                _manualConnectBtn.Left = centerX + 35;
-                _scanPhoneQrBtn.Left = centerX - (_scanPhoneQrBtn.Width / 2);
-                _scanPhoneQrBtn.Top = _manualIpBox.Bottom + 12;
-                _pcHotspotModeBtn.Left = centerX - (_pcHotspotModeBtn.Width / 2);
-                _pcHotspotModeBtn.Top = _scanPhoneQrBtn.Bottom + 8;
-                _refreshPcQrBtn.Left = centerX - (_refreshPcQrBtn.Width / 2);
-                _refreshPcQrBtn.Top = _pcHotspotModeBtn.Bottom + 6;
+                int margin = 30;
+                int gap = 24;
+                int available = Math.Max(620, _loadingPanel.ClientSize.Width - margin * 2);
+                int leftWidth = Math.Max(300, (available - gap) * 48 / 100);
+                int rightWidth = Math.Max(300, available - gap - leftWidth);
+                int left = margin;
+                int right = left + leftWidth + gap;
+                int top = 112;
+
+                // Statut WebView2 / connexion toujours visible en haut.
+                _status.Left = margin;
+                _status.Top = 24;
+                _status.Width = Math.Max(300, _loadingPanel.ClientSize.Width - margin * 2);
+
+                // Adresse IP large à gauche, trois actions alignées à droite.
+                _manualIpBox.Left = left;
+                _manualIpBox.Top = top;
+                _manualIpBox.Width = leftWidth;
+                _manualIpBox.Height = 42;
+
+                _manualConnectBtn.Left = right;
+                _manualConnectBtn.Top = top;
+                _manualConnectBtn.Width = rightWidth;
+                _manualConnectBtn.Height = 42;
+
+                _scanPhoneQrBtn.Left = right;
+                _scanPhoneQrBtn.Top = top + 54;
+                _scanPhoneQrBtn.Width = rightWidth;
+                _pcHotspotModeBtn.Left = right;
+                _pcHotspotModeBtn.Top = top + 108;
+                _pcHotspotModeBtn.Width = rightWidth;
+                _refreshPcQrBtn.Left = right;
+                _refreshPcQrBtn.Top = top + 162;
+                _refreshPcQrBtn.Width = rightWidth;
                 _refreshPcQrBtn.Visible = _pcHotspotMode;
-                _retryBtn.Left = centerX - 230;
-                _retryBtn.Top = (_pcHotspotMode ? _refreshPcQrBtn.Bottom : _pcHotspotModeBtn.Bottom) + 8;
-                _qrPanel.Left = centerX - (_qrPanel.Width / 2);
-                // Conserve le QR dans la zone visible même sur les écrans peu hauts.
-                int desiredTop = _retryBtn.Bottom + 10;
-                int maxTop = Math.Max(120, _loadingPanel.ClientSize.Height - _qrPanel.Height - 12);
-                _qrPanel.Top = Math.Min(desiredTop, maxTop);
+
+                _retryBtn.Left = right;
+                _retryBtn.Top = top + (_pcHotspotMode ? 208 : 162);
+                _retryBtn.Width = rightWidth;
+
+                // QR code placé directement sous la barre de saisie IP.
+                _qrPanel.Left = left;
+                _qrPanel.Top = _manualIpBox.Bottom + 14;
+                _qrPanel.Visible = true;
             }
             _loadingPanel.Resize += (s, e) => LayoutPairingControls();
             LayoutPairingControls();
@@ -629,9 +654,9 @@ namespace ZeroCable
                 if (_loadingPanel == null || _loadingPanel.IsDisposed || _phonePageConnected) return;
                 _loadingPanel.Visible = true;
                 _loadingPanel.BringToFront();
-                _qrPanel.Visible = _pcHotspotMode;
-                _qrPicture.Visible = _pcHotspotMode;
-                _qrInfo.Visible = _pcHotspotMode;
+                _qrPanel.Visible = true;
+                _qrPicture.Visible = true;
+                _qrInfo.Visible = true;
                 _qrPanel.BringToFront();
                 _manualIpBox.Visible = true;
                 _manualConnectBtn.Visible = true;
@@ -652,7 +677,7 @@ namespace ZeroCable
                 // Le QR PC est préparé pour le mode inversé, mais reste masqué
                 // tant que l'utilisateur n'a pas choisi ce mode.
                 SetupPcQr();
-                _qrPanel.Visible = _pcHotspotMode;
+                _qrPanel.Visible = true;
                 LayoutPairingControls();
                 KeepPairingUiOnTop();
                 _qrPicture.Refresh();
