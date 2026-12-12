@@ -18,7 +18,7 @@ namespace ZeroCable
 {
     internal sealed class PhoneQrConnection
     {
-        public string Ip { get; init; }
+        public string Ip { get; set; }
         public int Port { get; init; }
         public string Ssid { get; init; }
         public string Password { get; init; }
@@ -231,7 +231,7 @@ namespace ZeroCable
         private static bool TryParsePayload(string payload, out PhoneQrConnection connection, out string error)
         {
             connection = null;
-            error = "format attendu : zerocable://connect?ip=…&port=…&ssid=…&pass=…&name=…";
+            error = "format attendu : zerocable://connect?did=…&port=…&ssid=…&pass=…&name=…";
             if (!Uri.TryCreate(payload.Trim(), UriKind.Absolute, out Uri uri) ||
                 !string.Equals(uri.Scheme, "zerocable", StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(uri.Host, "connect", StringComparison.OrdinalIgnoreCase))
@@ -255,20 +255,18 @@ namespace ZeroCable
             values.TryGetValue("deviceId", out string deviceId);
             values.TryGetValue("signature", out string signature);
 
-            if (!IPAddress.TryParse(ipText, out IPAddress ip) || !IsPrivateIPv4(ip))
+            // Nouveau QR : did identifie le téléphone ; son IP sera résolue après
+            // connexion au hotspot via le beacon UDP. Ancien QR : ip reste accepté.
+            IPAddress ip = null;
+            if (!string.IsNullOrWhiteSpace(ipText) &&
+                (!IPAddress.TryParse(ipText, out ip) || !IsPrivateIPv4(ip)))
             { error = "adresse IP privée invalide."; return false; }
             if (!int.TryParse(portText, out int port) || port < 1 || port > 65535)
             { error = "port invalide."; return false; }
-            // Les anciens QR ZeroCable ne contiennent que ip, port, ssid, pass et name.
-            // Créer un identifiant déterministe si deviceId n'est pas fourni.
             if (string.IsNullOrWhiteSpace(deviceId))
             {
-                string legacyIdentity = (name ?? "Téléphone").Trim() + "|" + (ssid ?? "").Trim();
-                using (SHA256 sha = SHA256.Create())
-                {
-                    byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(legacyIdentity.ToUpperInvariant()));
-                    deviceId = "legacy-" + BitConverter.ToString(hash).Replace("-", "").Substring(0, 24).ToLowerInvariant();
-                }
+                error = "identifiant du téléphone absent (did).";
+                return false;
             }
             if (deviceId.Length > 128)
             { error = "identifiant du téléphone trop long."; return false; }
@@ -310,6 +308,22 @@ namespace ZeroCable
                 await File.WriteAllTextAsync(profilePath, xml, new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
                 await RunNetshAsync(new[] { "wlan", "add", "profile", "filename=" + profilePath, "user=current" }, cancellationToken).ConfigureAwait(false);
                 await RunNetshAsync(new[] { "wlan", "connect", "name=" + profileName, "ssid=" + info.Ssid }, cancellationToken).ConfigureAwait(false);
+
+                // Nouveau QR sans IP : attendre le beacon UDP du téléphone et faire
+                // correspondre son device_id avec le did lu dans le QR.
+                if (string.IsNullOrWhiteSpace(info.Ip))
+                {
+                    string discoveredUrl = await Program.FindPhoneByDeviceIdAsync(info.DeviceId, 15).ConfigureAwait(false);
+                    if (string.IsNullOrWhiteSpace(discoveredUrl))
+                        throw new TimeoutException("Téléphone non détecté sur le réseau (beacon UDP / device_id). Vérifiez que l'APK diffuse bien son beacon sur le port 8888.");
+                    if (!Uri.TryCreate(discoveredUrl, UriKind.Absolute, out Uri discoveredUri) ||
+                        discoveredUri.Scheme != Uri.UriSchemeHttp ||
+                        !IPAddress.TryParse(discoveredUri.Host, out IPAddress discoveredIp) ||
+                        !IsPrivateIPv4(discoveredIp))
+                        throw new InvalidOperationException("Le beacon du téléphone a annoncé une adresse invalide.");
+                    info.Ip = discoveredIp.ToString();
+                    info.Port = discoveredUri.Port;
+                }
 
                 DateTime deadline = DateTime.UtcNow.AddSeconds(65);
                 Exception lastError = null;
