@@ -6,6 +6,7 @@ using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Security;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -258,8 +259,19 @@ namespace ZeroCable
             { error = "adresse IP privée invalide."; return false; }
             if (!int.TryParse(portText, out int port) || port < 1 || port > 65535)
             { error = "port invalide."; return false; }
-            if (string.IsNullOrWhiteSpace(deviceId) || deviceId.Length > 128)
-            { error = "identifiant permanent du téléphone absent (deviceId)."; return false; }
+            // Les anciens QR ZeroCable ne contiennent que ip, port, ssid, pass et name.
+            // Créer un identifiant déterministe si deviceId n'est pas fourni.
+            if (string.IsNullOrWhiteSpace(deviceId))
+            {
+                string legacyIdentity = (name ?? "Téléphone").Trim() + "|" + (ssid ?? "").Trim();
+                using (SHA256 sha = SHA256.Create())
+                {
+                    byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(legacyIdentity.ToUpperInvariant()));
+                    deviceId = "legacy-" + BitConverter.ToString(hash).Replace("-", "").Substring(0, 24).ToLowerInvariant();
+                }
+            }
+            if (deviceId.Length > 128)
+            { error = "identifiant du téléphone trop long."; return false; }
             if (string.IsNullOrWhiteSpace(ssid) || ssid.Length > 32)
             { error = "nom du hotspot absent ou invalide."; return false; }
             // Un mot de passe vide signifie un hotspot ouvert.
