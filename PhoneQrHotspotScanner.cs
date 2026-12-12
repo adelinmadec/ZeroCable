@@ -30,6 +30,7 @@ namespace ZeroCable
     {
         private readonly PictureBox _preview;
         private readonly Label _status;
+        private readonly Button _permissionButton;
         private readonly CancellationTokenSource _stop = new CancellationTokenSource();
         private readonly Action<PhoneQrConnection> _connected;
         private bool _connecting;
@@ -48,17 +49,33 @@ namespace ZeroCable
                 BackColor = Color.Black,
                 SizeMode = PictureBoxSizeMode.Zoom
             };
-            _status = new Label {
+            var bottomPanel = new Panel {
                 Dock = DockStyle.Bottom,
-                Height = 64,
+                Height = 104,
+                BackColor = Color.FromArgb(18, 24, 38)
+            };
+            _status = new Label {
+                Dock = DockStyle.Top,
+                Height = 62,
                 Text = "Placez le QR ZeroCable du téléphone devant la webcam.",
                 TextAlign = ContentAlignment.MiddleCenter,
                 ForeColor = Color.FromArgb(0, 240, 255),
                 BackColor = Color.FromArgb(18, 24, 38),
-                Font = new Font("Segoe UI", 11, FontStyle.Bold)
+                Font = new Font("Segoe UI", 10, FontStyle.Bold)
             };
+            _permissionButton = new Button {
+                Dock = DockStyle.Bottom,
+                Height = 36,
+                Text = "Autorisation et paramètres de la webcam",
+                FlatStyle = FlatStyle.Flat,
+                ForeColor = Color.White,
+                BackColor = Color.FromArgb(35, 55, 78)
+            };
+            _permissionButton.Click += (s, e) => OpenCameraPrivacySettings();
+            bottomPanel.Controls.Add(_status);
+            bottomPanel.Controls.Add(_permissionButton);
             Controls.Add(_preview);
-            Controls.Add(_status);
+            Controls.Add(bottomPanel);
             Shown += async (s, e) => await ScanLoopAsync(_stop.Token);
             FormClosing += (s, e) => _stop.Cancel();
             FormClosed += (s, e) => {
@@ -88,7 +105,7 @@ namespace ZeroCable
                 {
                     if (!camera.IsOpened())
                     {
-                        SetStatus("Webcam inaccessible. Vérifiez qu'elle n'est pas utilisée par une autre application.");
+                        SetStatus("Webcam inaccessible. Vérifiez les autorisations Windows et qu'une autre application ne l'utilise pas. Cliquez sur le bouton ci-dessous.");
                         return;
                     }
 
@@ -142,7 +159,23 @@ namespace ZeroCable
                 }, cancellationToken).ConfigureAwait(true);
             }
             catch (OperationCanceledException) { }
-            catch (Exception ex) { SetStatus("Erreur webcam : " + ex.Message); }
+            catch (Exception ex)
+            {
+                string detail = ex.GetBaseException()?.Message ?? ex.Message;
+                SetStatus("Erreur webcam/OpenCV : " + detail + " | Vérifiez les composants natifs et les autorisations Windows.");
+            }
+        }
+
+        private void OpenCameraPrivacySettings()
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo("ms-settings:privacy-webcam") { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                SetStatus("Impossible d'ouvrir les paramètres Windows : " + ex.Message);
+            }
         }
 
         private void PostFrame(Bitmap bitmap)
