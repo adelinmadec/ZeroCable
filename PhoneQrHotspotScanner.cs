@@ -138,10 +138,25 @@ namespace ZeroCable
                                     await ConnectToPhoneAsync(connection, cancellationToken).ConfigureAwait(false);
                                     if (!cancellationToken.IsCancellationRequested && !IsDisposed)
                                     {
-                                        BeginInvoke(new Action(() => {
-                                            _status.Text = "Téléphone connecté. Ouverture de ZeroCable…";
-                                            _connected?.Invoke(connection);
-                                            Close();
+                                        BeginInvoke(new Action(() =>
+                                        {
+                                            // La connexion TCP au serveur du téléphone est confirmée :
+                                            // arrêter immédiatement la capture webcam avant de fermer le scanner.
+                                            _stop.Cancel();
+                                            try
+                                            {
+                                                _status.Text = "Téléphone connecté. Ouverture de ZeroCable…";
+                                                _connected?.Invoke(connection);
+                                            }
+                                            finally
+                                            {
+                                                // La fermeture ne doit pas dépendre du callback de navigation.
+                                                if (!IsDisposed)
+                                                {
+                                                    DialogResult = DialogResult.OK;
+                                                    Close();
+                                                }
+                                            }
                                         }));
                                     }
                                 }
