@@ -25,7 +25,7 @@ namespace ZeroCable
         static WebView2 _web;
         static Label _status;
         static Panel _loadingPanel;
-        static TextBox _manualIpBox;
+        static ComboBox _manualIpBox;
         static Button _manualConnectBtn;
         static Button _scanPhoneQrBtn;
         static Button _pcHotspotModeBtn;
@@ -353,15 +353,25 @@ namespace ZeroCable
                 Font = new Font("Segoe UI", 16, FontStyle.Bold)
             };
 
-            _manualIpBox = new TextBox {
+            _manualIpBox = new ComboBox {
                 Location = new Point(280, 210),
                 Size = new Size(200, 28),
                 Font = new Font("Consolas", 11),
                 ForeColor = Color.FromArgb(0, 240, 255),
                 BackColor = Color.FromArgb(10, 14, 23),
-                BorderStyle = BorderStyle.FixedSingle,
-                Text = "192.168.43.1",
+                DropDownStyle = ComboBoxStyle.DropDown,
+                AutoCompleteMode = AutoCompleteMode.SuggestAppend,
+                AutoCompleteSource = AutoCompleteSource.CustomSource,
                 Visible = true
+            };
+            _manualIpBox.Items.Clear();
+            RefreshKnownIpSuggestions();
+            _manualIpBox.Text = "192.168.43.1";
+            _manualIpBox.KeyDown += (sender, args) => {
+                if (args.KeyCode == Keys.Enter) {
+                    args.SuppressKeyPress = true;
+                    _manualConnectBtn.PerformClick();
+                }
             };
 
             _manualConnectBtn = new Button {
@@ -446,7 +456,7 @@ namespace ZeroCable
             };
 
             _retryBtn = new Button {
-                Text = "↻  Relancer la recherche automatique",
+                Text = "🔎 Connexion automatique — rechercher le téléphone",
                 Location = new Point(Math.Max(20, (_form.ClientSize.Width - 460) / 2), 330),
                 Width = 460,
                 Height = 38,
@@ -458,10 +468,18 @@ namespace ZeroCable
             };
             _retryBtn.FlatAppearance.BorderColor = Color.FromArgb(0, 190, 220);
             _retryBtn.Click += (s, e) => {
-                _retryBtn.Visible = false;
-                _manualIpBox.Visible = true;
-                _manualConnectBtn.Visible = true;
+                _retryBtn.Enabled = false;
+                _status.Text = "Recherche automatique du téléphone sur le réseau…";
+                _status.ForeColor = Color.Orange;
+                Interlocked.Exchange(ref _connectionClaimed, 0);
                 StartAutoDiscovery();
+                var retryTimer = new System.Windows.Forms.Timer { Interval = 2500 };
+                retryTimer.Tick += (sender, args) => {
+                    retryTimer.Stop();
+                    retryTimer.Dispose();
+                    if (!_form.IsDisposed) _retryBtn.Enabled = true;
+                };
+                retryTimer.Start();
             };
 
             _manualConnectBtn.Click += (s, e) => {
@@ -478,6 +496,7 @@ namespace ZeroCable
                 _status.Text = $"Connexion manuelle à {host}:{port}...";
                 _status.ForeColor = Color.Orange;
                 SaveIpToMemory(host, port);
+                RefreshKnownIpSuggestions();
                 LoadPage(host, port);
                 _manualConnectBtn.Enabled = true;
             };
@@ -1113,21 +1132,50 @@ namespace ZeroCable
         {
             try {
                 if (!File.Exists(_configFile)) return new List<string>();
-                return new List<string>(File.ReadAllLines(_configFile));
+                return File.ReadAllLines(_configFile)
+                    .Select(x => x.Trim())
+                    .Where(x => !string.IsNullOrWhiteSpace(x))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
             } catch { return new List<string>(); }
+        }
+
+        // Suggestions façon navigateur : historique local, filtré pendant la saisie.
+        static void RefreshKnownIpSuggestions()
+        {
+            if (_manualIpBox == null || _manualIpBox.IsDisposed) return;
+            string current = _manualIpBox.Text;
+            var source = new AutoCompleteStringCollection();
+            source.AddRange(LoadKnownIps().ToArray());
+            _manualIpBox.AutoCompleteCustomSource = source;
+            _manualIpBox.BeginUpdate();
+            _manualIpBox.Items.Clear();
+            foreach (string address in LoadKnownIps())
+                _manualIpBox.Items.Add(address);
+            _manualIpBox.EndUpdate();
+            _manualIpBox.Text = current;
+            _manualIpBox.SelectionStart = _manualIpBox.Text.Length;
         }
 
         static void SaveIpToMemory(string host, int port)
         {
             try {
+                if (!IPAddress.TryParse(host, out IPAddress parsed) || !IsPrivateIPv4(parsed) ||
+                    port < 1 || port > 65535) return;
                 List<string> entries = LoadKnownIps();
                 string entry = host + ":" + port;
                 entries.RemoveAll(x => string.Equals(x.Trim(), entry, StringComparison.OrdinalIgnoreCase)
                     || string.Equals(x.Trim(), host, StringComparison.OrdinalIgnoreCase));
                 entries.Add(entry);
-                while (entries.Count > 15) entries.RemoveAt(0);
+                while (entries.Count > 30) entries.RemoveAt(0);
                 Directory.CreateDirectory(Path.GetDirectoryName(_configFile));
                 File.WriteAllLines(_configFile, entries);
+                if (_manualIpBox != null && !_manualIpBox.IsDisposed) {
+                    if (_manualIpBox.InvokeRequired)
+                        _manualIpBox.BeginInvoke(new Action(RefreshKnownIpSuggestions));
+                    else
+                        RefreshKnownIpSuggestions();
+                }
             } catch { }
         }
 
