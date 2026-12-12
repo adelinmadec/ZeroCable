@@ -212,7 +212,7 @@ namespace ZeroCable
 
                             // Format : ZEROCABLE_DISCOVER|<url>|<name>|<profileImg>|<token>
                             string[] parts = message.Split('|');
-                            if (parts.Length < 5 || Volatile.Read(ref _connectionClaimed) != 0) continue;
+                            if (parts.Length < 6 || string.IsNullOrWhiteSpace(parts[5]) || Volatile.Read(ref _connectionClaimed) != 0) continue;
 
                             string rawUrl = parts[1].Trim();
                             string phoneName = string.IsNullOrWhiteSpace(parts[2]) ? "Téléphone" : parts[2].Trim();
@@ -309,7 +309,7 @@ namespace ZeroCable
                                 System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
                                     Encoding.UTF8.GetBytes(token), Encoding.UTF8.GetBytes(_pairingToken));
 
-                            if (validToken && IPAddress.TryParse(phoneIp, out IPAddress parsedIp) &&
+                            if (validToken && !string.IsNullOrWhiteSpace(deviceId) && deviceId.Length <= 128 && IPAddress.TryParse(phoneIp, out IPAddress parsedIp) &&
                                 int.TryParse(portText, out int phonePort) && phonePort > 0 && phonePort <= 65535 &&
                                 IsPrivateIPv4(parsedIp))
                             {
@@ -456,6 +456,7 @@ namespace ZeroCable
                 try {
                     PhoneQrHotspotScanner.ShowScanner(_form, connection => {
                         SaveIpToMemory(connection.Ip, connection.Port);
+                        SavePhoneIdentity(connection.DeviceId, connection.Signature, connection.Name, connection.Ip, connection.Port);
                         _status.Text = $"Téléphone {connection.Name} connecté : {connection.Ip}:{connection.Port}";
                         _status.ForeColor = Color.LimeGreen;
                         LoadPage(connection.Ip, connection.Port);
