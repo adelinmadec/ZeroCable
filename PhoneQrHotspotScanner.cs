@@ -301,58 +301,138 @@ namespace ZeroCable
             if (!OperatingSystem.IsWindows())
                 throw new InvalidOperationException("La connexion automatique au Wi-Fi est disponible sous Windows.");
 
-            string profileName = "ZeroCable-Phone";
-            string xml = BuildWlanProfileXml(profileName, info.Ssid, info.Password);
+            // Si Windows est déjà connecté au hotspot indiqué par le QR,
+            // ne pas interrompre la connexion ni recréer inutilement le profil.
+            string currentSsid = await GetConnectedSsidAsync(cancellationToken).ConfigureAwait(false);
+            bool alreadyConnected = string.Equals(currentSsid, info.Ssid, StringComparison.OrdinalIgnoreCase);
 
-            string profilePath = Path.Combine(Path.GetTempPath(), "zerocable-" + Guid.NewGuid().ToString("N") + ".xml");
-            try
+            if (!alreadyConnected)
             {
-                await File.WriteAllTextAsync(profilePath, xml, new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
-                await RunNetshAsync(new[] { "wlan", "add", "profile", "filename=" + profilePath, "user=current" }, cancellationToken).ConfigureAwait(false);
-                await RunNetshAsync(new[] { "wlan", "connect", "name=" + profileName, "ssid=" + info.Ssid }, cancellationToken).ConfigureAwait(false);
+                string profileName = "ZeroCable-Phone";
+                string xml = BuildWlanProfileXml(profileName, info.Ssid, info.Password);
+                string profilePath = Path.Combine(Path.GetTempPath(), "zerocable-" + Guid.NewGuid().ToString("N") + ".xml");
 
-                // Nouveau QR sans IP : attendre le beacon UDP du téléphone et faire
-                // correspondre son device_id avec le did lu dans le QR.
-                if (string.IsNullOrWhiteSpace(info.Ip))
+                try
                 {
-                    string discoveredUrl = await Program.FindPhoneByDeviceIdAsync(info.DeviceId, 15).ConfigureAwait(false);
-                    if (string.IsNullOrWhiteSpace(discoveredUrl))
-                        throw new TimeoutException("Téléphone non détecté sur le réseau (beacon UDP / device_id). Vérifiez que l'APK diffuse bien son beacon sur le port 8888.");
-                    if (!Uri.TryCreate(discoveredUrl, UriKind.Absolute, out Uri discoveredUri) ||
-                        discoveredUri.Scheme != Uri.UriSchemeHttp ||
-                        !IPAddress.TryParse(discoveredUri.Host, out IPAddress discoveredIp) ||
-                        !IsPrivateIPv4(discoveredIp))
-                        throw new InvalidOperationException("Le beacon du téléphone a annoncé une adresse invalide.");
-                    info.Ip = discoveredIp.ToString();
-                    info.Port = discoveredUri.Port;
-                }
+                    await File.WriteAllTextAsync(profilePath, xml, new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
 
-                DateTime deadline = DateTime.UtcNow.AddSeconds(65);
-                Exception lastError = null;
-                while (DateTime.UtcNow < deadline && !cancellationToken.IsCancellationRequested)
-                {
+                    // Le profil ZeroCable est réutilisable : supprimer uniquement l'ancien
+                    // profil portant notre nom pour éviter les conflits si le SSID change.
                     try
                     {
-                        using (var client = new TcpClient())
-                        {
-                            await client.ConnectAsync(IPAddress.Parse(info.Ip), info.Port)
-                                .WaitAsync(TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false);
-                            return;
-                        }
+                        await RunNetshAsync(new[] { "wlan", "delete", "profile", "name=" + profileName }, cancellationToken).ConfigureAwait(false);
                     }
-                    catch (Exception ex) when (ex is SocketException || ex is TimeoutException)
+                    catch { /* Le profil n'existait probablement pas encore. */ }
+
+                    await RunNetshAsync(new[] { "wlan", "add", "profile", "filename=" + profilePath, "user=current" }, cancellationToken).ConfigureAwait(false);
+                    await RunNetshAsync(new[] { "wlan", "connect", "name=" + profileName, "ssid=" + info.Ssid }, cancellationToken).ConfigureAwait(false);
+
+                    // Attendre que Windows confirme le SSID actif avant la découverte.
+                    bool wifiConnected = false;
+                    DateTime wifiDeadline = DateTime.UtcNow.AddSeconds(25);
+                    while (DateTime.UtcNow < wifiDeadline && !cancellationToken.IsCancellationRequested)
                     {
-                        lastError = ex;
+                        string activeSsid = await GetConnectedSsidAsync(cancellationToken).ConfigureAwait(false);
+                        if (string.Equals(activeSsid, info.Ssid, StringComparison.OrdinalIgnoreCase))
+                        {
+                            wifiConnected = true;
+                            break;
+                        }
+                        await Task.Delay(1000, cancellationToken).ConfigureAwait(false);
                     }
-                    await Task.Delay(1000, cancellationToken).ConfigureAwait(false);
+
+                    if (!wifiConnected)
+                        throw new TimeoutException("Windows n'a pas réussi à rejoindre le Wi-Fi « " + info.Ssid + " » en 25 secondes. Vérifiez le mot de passe et le partage de connexion du téléphone.");
                 }
-                throw new TimeoutException("Le hotspot n'est pas joignable ou le serveur ZeroCable du téléphone ne répond pas. " +
-                    (lastError == null ? "" : lastError.Message));
+                finally
+                {
+                    try { if (File.Exists(profilePath)) File.Delete(profilePath); } catch { }
+                }
             }
-            finally
+
+            // Même si le Wi-Fi était déjà connecté, il faut confirmer que le serveur
+            // ZeroCable du téléphone est joignable avant de fermer la fenêtre de scan.
+            if (string.IsNullOrWhiteSpace(info.Ip))
             {
-                try { if (File.Exists(profilePath)) File.Delete(profilePath); } catch { }
+                string discoveredUrl = await Program.FindPhoneByDeviceIdAsync(info.DeviceId, 15).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(discoveredUrl))
+                    throw new TimeoutException("Téléphone non détecté sur le réseau (beacon UDP / device_id). Vérifiez que l'APK diffuse bien son beacon sur le port 8888.");
+
+                if (!Uri.TryCreate(discoveredUrl, UriKind.Absolute, out Uri discoveredUri) ||
+                    discoveredUri.Scheme != Uri.UriSchemeHttp ||
+                    !IPAddress.TryParse(discoveredUri.Host, out IPAddress discoveredIp) ||
+                    !IsPrivateIPv4(discoveredIp))
+                    throw new InvalidOperationException("Le beacon du téléphone a annoncé une adresse invalide.");
+
+                info.Ip = discoveredIp.ToString();
+                info.Port = discoveredUri.Port;
             }
+
+            DateTime deadline = DateTime.UtcNow.AddSeconds(65);
+            Exception lastError = null;
+            while (DateTime.UtcNow < deadline && !cancellationToken.IsCancellationRequested)
+            {
+                try
+                {
+                    using (var client = new TcpClient())
+                    {
+                        await client.ConnectAsync(IPAddress.Parse(info.Ip), info.Port)
+                            .WaitAsync(TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false);
+                        return;
+                    }
+                }
+                catch (Exception ex) when (ex is SocketException || ex is TimeoutException)
+                {
+                    lastError = ex;
+                }
+                await Task.Delay(1000, cancellationToken).ConfigureAwait(false);
+            }
+
+            throw new TimeoutException("Le Wi-Fi est connecté, mais le serveur ZeroCable du téléphone ne répond pas. " +
+                (lastError == null ? "" : lastError.Message));
+        }
+
+        /// <summary>
+        /// Renvoie le SSID actuellement actif sur une interface Wi-Fi Windows.
+        /// netsh conserve le libellé « SSID » même sur les éditions localisées.
+        /// </summary>
+        private static async Task<string> GetConnectedSsidAsync(CancellationToken cancellationToken)
+        {
+            var start = new ProcessStartInfo
+            {
+                FileName = "netsh",
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+            start.ArgumentList.Add("wlan");
+            start.ArgumentList.Add("show");
+            start.ArgumentList.Add("interfaces");
+
+            using (var process = Process.Start(start))
+            {
+                if (process == null) return null;
+                Task<string> stdout = process.StandardOutput.ReadToEndAsync();
+                Task<string> stderr = process.StandardError.ReadToEndAsync();
+                await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+                string output = (await stdout.ConfigureAwait(false)) + Environment.NewLine +
+                                (await stderr.ConfigureAwait(false));
+
+                foreach (string line in output.Split(new[] { "\\r\\n", "\\n" }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string trimmed = line.Trim();
+                    int colon = trimmed.IndexOf(':');
+                    if (colon <= 0) continue;
+                    if (!string.Equals(trimmed.Substring(0, colon).Trim(), "SSID", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    string ssid = trimmed.Substring(colon + 1).Trim();
+                    if (!string.IsNullOrWhiteSpace(ssid)) return ssid;
+                }
+            }
+
+            return null;
         }
 
         /// <summary>
