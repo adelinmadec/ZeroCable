@@ -93,7 +93,9 @@ namespace ZeroCable
             string ip = GetPcLanIp();
             if (string.IsNullOrEmpty(ip))
             {
-                _qrInfo.Text = "Connectez le PC au hotspot du téléphone.";
+                _qrInfo.Text = _pcHotspotMode
+                    ? "Hotspot PC non détecté. Activez-le dans Windows, puis cliquez sur Actualiser le QR."
+                    : "Le QR du PC sera utilisé uniquement en mode inversé.";
                 return;
             }
 
@@ -118,26 +120,34 @@ namespace ZeroCable
 
         static string GetPcLanIp()
         {
+            var candidates = new List<(int Priority, string Address)>();
             foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
             {
                 if (ni.OperationalStatus != OperationalStatus.Up ||
                     ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
                 try
                 {
+                    string adapter = (ni.Name + " " + ni.Description).ToLowerInvariant();
+                    int priority =
+                        adapter.Contains("wi-fi direct") || adapter.Contains("wifi direct") ||
+                        adapter.Contains("microsoft hosted network") ? 0 :
+                        adapter.Contains("local area connection*") ? 1 :
+                        ni.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 ? 2 : 3;
+
                     foreach (UnicastIPAddressInformation info in ni.GetIPProperties().UnicastAddresses)
                     {
-                        IPAddress a = info.Address;
-                        if (a.AddressFamily != AddressFamily.InterNetwork || IPAddress.IsLoopback(a)) continue;
-                        byte[] b = a.GetAddressBytes();
-                        bool privateIp = b[0] == 10 ||
-                            (b[0] == 172 && b[1] >= 16 && b[1] <= 31) ||
-                            (b[0] == 192 && b[1] == 168);
-                        if (privateIp) return a.ToString();
+                        IPAddress address = info.Address;
+                        if (address.AddressFamily != AddressFamily.InterNetwork || IPAddress.IsLoopback(address)) continue;
+                        byte[] bytes = address.GetAddressBytes();
+                        bool privateIp = bytes[0] == 10 ||
+                            (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
+                            (bytes[0] == 192 && bytes[1] == 168);
+                        if (privateIp) candidates.Add((priority, address.ToString()));
                     }
                 }
                 catch { }
             }
-            return null;
+            return candidates.OrderBy(x => x.Priority).Select(x => x.Address).FirstOrDefault();
         }
 
         // Serveur HTTP minimal sur TCP : évite les réservations URLACL/admin de HttpListener.
