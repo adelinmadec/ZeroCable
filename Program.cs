@@ -1169,13 +1169,21 @@ namespace ZeroCable
         }
 
         // ==========================================
-        // TÉLÉCHARGEMENT DEPUIS LE TÉLÉPHONE (fichiers ET dossiers ZIP)
-        // → TOUJOURS dans _downloadFolder (Downloads\ZeroCable)
+        // TÉLÉCHARGEMENT + GLISSER-DÉPOSER NATIF VERS WINDOWS
+        // Le fichier est temporairement préparé, puis Windows Explorer
+        // choisit lui-même le dossier exact où l'utilisateur le dépose.
+        // Aucun SaveFileDialog et aucun dossier Téléchargements imposé.
         // ==========================================
         static async void TriggerHttpDownload(string url)
         {
-            // 1) Nom provisoire à partir du dernier segment de l'URL
             string fileName = null;
+            bool looksLikeFolder =
+                url.IndexOf("download_zip", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                url.IndexOf("folder", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                url.IndexOf("dossier", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                url.IndexOf("directory", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                url.IndexOf("zip", StringComparison.OrdinalIgnoreCase) >= 0;
+
             try
             {
                 var uri = new Uri(url);
@@ -1185,132 +1193,178 @@ namespace ZeroCable
             }
             catch { }
 
-            // 2) Détecter un téléchargement de dossier (ZIP)
-            bool looksLikeFolder =
-                url.IndexOf("download_zip", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                url.IndexOf("folder",      StringComparison.OrdinalIgnoreCase) >= 0 ||
-                url.IndexOf("dossier",     StringComparison.OrdinalIgnoreCase) >= 0 ||
-                url.IndexOf("directory",   StringComparison.OrdinalIgnoreCase) >= 0 ||
-                url.IndexOf("zip",         StringComparison.OrdinalIgnoreCase) >= 0;
-
-            // 3) Nom par défaut si l'URL n'en fournit pas
             if (string.IsNullOrWhiteSpace(fileName) || !fileName.Contains("."))
-            {
                 fileName = (looksLikeFolder ? "Dossier_" : "Fichier_")
-                           + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".zip";
-            }
-            else if (looksLikeFolder && !fileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-            {
-                fileName += ".zip";
-            }
+                    + DateTime.Now.ToString("yyyyMMdd_HHmmss") + (looksLikeFolder ? ".zip" : ".bin");
 
-            // 4) Nettoyage des caractères interdits Windows
+            if (looksLikeFolder && !fileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                fileName += ".zip";
+
             foreach (char c in Path.GetInvalidFileNameChars())
                 fileName = fileName.Replace(c, '_');
 
-            // L’utilisateur choisit l’emplacement réel du fichier : aucun enregistrement forcé
-            // dans Téléchargements\ZeroCable. Le dernier dossier choisi est mémorisé.
-            string fullPath;
-            using (var dialog = new SaveFileDialog())
-            {
-                dialog.Title = "Choisir où enregistrer le fichier reçu";
-                dialog.FileName = fileName;
-                dialog.InitialDirectory = Directory.Exists(_lastSaveDirectory)
-                    ? _lastSaveDirectory
-                    : Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-                dialog.Filter = "Tous les fichiers (*.*)|*.*";
-                dialog.OverwritePrompt = true;
-                dialog.AddExtension = false;
-                if (dialog.ShowDialog(_form) != DialogResult.OK) return;
-                fullPath = dialog.FileName;
-                _lastSaveDirectory = Path.GetDirectoryName(fullPath) ?? _lastSaveDirectory;
-                fileName = Path.GetFileName(fullPath);
-            }
+            string transferDirectory = Path.Combine(
+                Path.GetTempPath(), "ZeroCable", "Outgoing", Guid.NewGuid().ToString("N"));
+            string fullPath = Path.Combine(transferDirectory, fileName);
 
             int index = -1;
-            index = _downloadList.Items.Add($"[0%] {fileName} (connexion...)");
-            _downloadList.TopIndex = _downloadList.Items.Count - 1;
-            if (!_isDownloadPanelOpen) ToggleDownloadPanel();
-
             try
             {
+                if (_form == null || _form.IsDisposed) return;
+
+                _form.BeginInvoke(new Action(() =>
+                {
+                    index = _downloadList.Items.Add($"[Connexion] {fileName}");
+                    _downloadList.TopIndex = _downloadList.Items.Count - 1;
+                    if (!_isDownloadPanelOpen) ToggleDownloadPanel();
+                }));
+
+                Directory.CreateDirectory(transferDirectory);
+
                 using (HttpClient client = new HttpClient())
                 {
                     client.Timeout = TimeSpan.FromMinutes(30);
-
                     using (var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead))
                     {
                         response.EnsureSuccessStatusCode();
 
-                        // 5) Priorité au nom fourni par le serveur (Content-Disposition)
-                        var cd = response.Content.Headers.ContentDisposition;
-                        if (cd != null && !string.IsNullOrWhiteSpace(cd.FileName))
+                        var disposition = response.Content.Headers.ContentDisposition;
+                        string serverName = disposition?.FileNameStar;
+                        if (string.IsNullOrWhiteSpace(serverName))
+                            serverName = disposition?.FileName;
+
+                        if (!string.IsNullOrWhiteSpace(serverName))
                         {
-                            string serverName = cd.FileName.Trim('"');
+                            serverName = serverName.Trim().Trim('"');
+                            try { serverName = Uri.UnescapeDataString(serverName); } catch { }
                             foreach (char c in Path.GetInvalidFileNameChars())
                                 serverName = serverName.Replace(c, '_');
 
+                            if (looksLikeFolder && !serverName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                                serverName += ".zip";
+
                             if (!string.IsNullOrWhiteSpace(serverName))
                             {
-                                if (looksLikeFolder && !serverName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                                    serverName += ".zip";
-
-                                // Le nom proposé par le serveur ne remplace pas le chemin
-                                // choisi explicitement par l’utilisateur dans SaveFileDialog.
-                                _form.BeginInvoke(new Action(() => {
-                                    if (index >= 0 && index < _downloadList.Items.Count)
-                                        _downloadList.Items[index] = $"[0%] {fileName}";
-                                }));
+                                fileName = serverName;
+                                fullPath = Path.Combine(transferDirectory, fileName);
                             }
                         }
 
-                        // 6) Téléchargement avec progression
-                        var totalBytes = response.Content.Headers.ContentLength ?? -1L;
-                        var canReportProgress = totalBytes != -1;
-
-                        using (var fileStream = new FileStream(fullPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                        long totalBytes = response.Content.Headers.ContentLength ?? -1L;
+                        long totalRead = 0;
+                        using (var fileStream = new FileStream(fullPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                         using (var stream = await response.Content.ReadAsStreamAsync())
                         {
-                            byte[] buffer = new byte[8192];
-                            long totalRead = 0;
+                            byte[] buffer = new byte[64 * 1024];
                             int read;
-
                             while ((read = await stream.ReadAsync(buffer, 0, buffer.Length)) > 0)
                             {
                                 await fileStream.WriteAsync(buffer, 0, read);
                                 totalRead += read;
 
-                                if (canReportProgress)
+                                if (totalBytes > 0)
                                 {
-                                    int progress = (int)((decimal)totalRead / (decimal)totalBytes * 100m);
-                                    _form.BeginInvoke(new Action(() => {
-                                        if (index >= 0 && index < _downloadList.Items.Count) {
-                                            _downloadList.Items[index] = $"[{progress}%] {fileName}";
-                                            _downloadList.Invalidate();
-                                        }
-                                    }));
+                                    int progress = (int)Math.Min(100, totalRead * 100L / totalBytes);
+                                    if (_form != null && !_form.IsDisposed)
+                                    {
+                                        _form.BeginInvoke(new Action(() =>
+                                        {
+                                            if (index >= 0 && index < _downloadList.Items.Count)
+                                            {
+                                                _downloadList.Items[index] = $"[{progress}%] {fileName} — préparation";
+                                                _downloadList.Invalidate();
+                                            }
+                                        }));
+                                    }
                                 }
                             }
+                            await fileStream.FlushAsync();
                         }
                     }
                 }
 
-                // 7) Terminé : le fichier reste exactement à l’emplacement choisi
-                _form.BeginInvoke(new Action(() => {
-                    if (index >= 0 && index < _downloadList.Items.Count) {
-                        _downloadList.Items[index] = $"[Terminé] {fileName} → {Path.GetDirectoryName(fullPath)}";
-                        _downloadList.Invalidate();
+                if (!File.Exists(fullPath))
+                    throw new IOException("Le fichier reçu n'existe pas après le téléchargement.");
+
+                // Le glisser-déposer OLE est exécuté sur le thread UI.
+                // CF_HDROP permet à l'Explorateur Windows de recevoir un vrai fichier.
+                if (_form == null || _form.IsDisposed)
+                    throw new InvalidOperationException("La fenêtre ZeroCable a été fermée.");
+
+                var dragCompleted = new TaskCompletionSource<DragDropEffects>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+
+                _form.BeginInvoke(new Action(() =>
+                {
+                    try
+                    {
+                        var files = new System.Collections.Specialized.StringCollection();
+                        files.Add(fullPath);
+
+                        var data = new DataObject();
+                        data.SetFileDropList(files);
+
+                        _status.Text = $"Fichier prêt : déposez « {fileName} » dans le dossier Windows souhaité.";
+                        _status.ForeColor = Color.LimeGreen;
+
+                        DragDropEffects effect = _form.DoDragDrop(
+                            data,
+                            DragDropEffects.Copy | DragDropEffects.Move);
+
+                        dragCompleted.TrySetResult(effect);
+                    }
+                    catch (Exception dragError)
+                    {
+                        dragCompleted.TrySetException(dragError);
                     }
                 }));
+
+                DragDropEffects result = await dragCompleted.Task;
+
+                string finalStatus = result == DragDropEffects.None
+                    ? $"[Annulé] {fileName} — aucun dossier de destination choisi"
+                    : $"[Transféré] {fileName} — déposé dans Windows";
+
+                if (_form != null && !_form.IsDisposed)
+                {
+                    _form.BeginInvoke(new Action(() =>
+                    {
+                        if (index >= 0 && index < _downloadList.Items.Count)
+                        {
+                            _downloadList.Items[index] = finalStatus;
+                            _downloadList.Invalidate();
+                        }
+                    }));
+                }
             }
             catch (Exception ex)
             {
-                _form.BeginInvoke(new Action(() => {
-                    if (index >= 0 && index < _downloadList.Items.Count) {
-                        _downloadList.Items[index] = $"[Erreur] {fileName} : {ex.Message}";
-                        _downloadList.Invalidate();
-                    }
-                }));
+                if (_form != null && !_form.IsDisposed)
+                {
+                    _form.BeginInvoke(new Action(() =>
+                    {
+                        if (index >= 0 && index < _downloadList.Items.Count)
+                        {
+                            _downloadList.Items[index] = $"[Erreur] {fileName} : {ex.Message}";
+                            _downloadList.Invalidate();
+                        }
+                        _status.Text = "Transfert impossible : " + ex.Message;
+                        _status.ForeColor = Color.OrangeRed;
+                    }));
+                }
+            }
+            finally
+            {
+                // Le fichier temporaire n'est plus nécessaire après la fin du glisser-déposer.
+                try
+                {
+                    if (Directory.Exists(transferDirectory))
+                        Directory.Delete(transferDirectory, true);
+                }
+                catch (Exception cleanupError)
+                {
+                    Debug.WriteLine("Nettoyage fichier temporaire ZeroCable : " + cleanupError.Message);
+                }
             }
         }
 
