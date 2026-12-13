@@ -52,12 +52,6 @@ namespace ZeroCable
         static string _downloadFolder = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
         static string _lastSaveDirectory = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
 
-        // Bouton et Panneau
-        static Button _floatBtn;
-        static DateTime _mouseDownTime;
-        static bool _isDragging = false;
-        static Point _dragStartPoint = new Point(0, 0);
-
         static Panel _downloadPanel;
         static ListBox _downloadList;
         static Button _btnOpenFolder;
@@ -836,51 +830,7 @@ namespace ZeroCable
 
             KeepPairingUiOnTop();
 
-            // ==========================================
-            // BOUTON FLOTTANT
-            // ==========================================
-            _floatBtn = new Button {
-                Text = "⬇",
-                Size = new Size(45, 45),
-                Location = new Point(20, 20),
-                BackColor = Color.FromArgb(0, 120, 215),
-                ForeColor = Color.White,
-                Font = new Font("Segoe UI", 16, FontStyle.Bold),
-                FlatStyle = FlatStyle.Flat,
-                Cursor = Cursors.Hand,
-                Visible = false
-            };
-            _floatBtn.FlatAppearance.BorderSize = 0;
-            _floatBtn.FlatAppearance.MouseOverBackColor = Color.FromArgb(0, 90, 180);
-
-            _floatBtn.MouseDown += (s, e) => {
-                if (e.Button == MouseButtons.Left) {
-                    _mouseDownTime = DateTime.Now;
-                    _dragStartPoint = e.Location;
-                    _isDragging = false;
-                }
-            };
-
-            _floatBtn.MouseMove += (s, e) => {
-                if (e.Button == MouseButtons.Left) {
-                    if ((DateTime.Now - _mouseDownTime).TotalMilliseconds > 300) {
-                        _isDragging = true;
-                        _floatBtn.Left = e.X + _floatBtn.Left - _dragStartPoint.X;
-                        _floatBtn.Top = e.Y + _floatBtn.Top - _dragStartPoint.Y;
-                    }
-                }
-            };
-
-            _floatBtn.MouseUp += (s, e) => {
-                if (e.Button == MouseButtons.Left) {
-                    if (!_isDragging && (DateTime.Now - _mouseDownTime).TotalMilliseconds < 300) {
-                        ToggleDownloadPanel();
-                    }
-                    _isDragging = false;
-                }
-            };
-
-            // ==========================================
+            // Bouton flottant de téléchargement supprimé : aucune icône superposée à la page.\n\n            // ==========================================
             // PANNEAU DES TÉLÉCHARGEMENTS
             // ==========================================
             _downloadPanel = new Panel {
@@ -1004,9 +954,6 @@ namespace ZeroCable
                     _web.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
                     _web.CoreWebView2.Settings.IsStatusBarEnabled = false;
 
-                    _web.Controls.Add(_floatBtn);
-                    _floatBtn.BringToFront();
-
                     _web.CoreWebView2.NavigationCompleted += (a, b) => {
                         if (b.IsSuccess) {
                             // On masque les options de jumelage uniquement après
@@ -1014,8 +961,6 @@ namespace ZeroCable
                             _phonePageConnected = true;
                             _loadingPanel.Visible = false;
                             _web.Visible = true;
-                            _floatBtn.Visible = true;
-                            _floatBtn.BringToFront();
                         } else {
                             // L'adresse détectée n'est pas encore validée :
                             // garder QR + saisie manuelle disponibles.
@@ -1382,12 +1327,10 @@ namespace ZeroCable
 
         static void ToggleDownloadPanel()
         {
-            _isDownloadPanelOpen = !_isDownloadPanelOpen;
-            _downloadPanel.Visible = _isDownloadPanelOpen;
-            if (_isDownloadPanelOpen) {
-                _downloadPanel.BringToFront();
-                _downloadList.Invalidate();
-            }
+            // Ancien panneau associé à l'icône flottante désactivé.
+            // Les informations de transfert restent dans la barre d'état.
+            _isDownloadPanelOpen = false;
+            if (_downloadPanel != null) _downloadPanel.Visible = false;
         }
 
         // ==========================================
