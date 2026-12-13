@@ -979,15 +979,51 @@ namespace ZeroCable
                         }
                     };
 
-                    // Clic sur un lien de téléchargement (fichiers ou dossiers depuis le téléphone)
-                    _web.CoreWebView2.NewWindowRequested += (sender, args) => {
+                    // Les liens target=_blank (notamment les téléchargements ZIP) sont
+                    // traités séparément. Le téléchargement WebView2 normal, lui, utilise
+                    // directement son moteur natif : pas de seconde requête HttpClient.
+                    _web.CoreWebView2.NewWindowRequested += (sender, args) =>
+                    {
                         args.Handled = true;
-                        TriggerHttpDownload(args.Uri);
+                        if (!string.IsNullOrWhiteSpace(args.Uri))
+                            TriggerHttpDownload(args.Uri);
                     };
 
-                    _web.CoreWebView2.DownloadStarting += (sender, args) => {
-                        args.Cancel = true;
-                        TriggerHttpDownload(args.DownloadOperation.Uri);
+                    // Téléchargement natif WebView2 : conserve cookies, en-têtes, redirections
+                    // et gestion HTTP du navigateur. On fixe seulement le chemin de sortie.
+                    _web.CoreWebView2.DownloadStarting += (sender, args) =>
+                    {
+                        try
+                        {
+                            Directory.CreateDirectory(_downloadFolder);
+                            string suggestedName = GetSafeDownloadFileName(
+                                args.DownloadOperation.ContentDisposition,
+                                args.DownloadOperation.Uri);
+                            string destination = GetUniqueDownloadPath(suggestedName);
+
+                            args.ResultFilePath = destination;
+                            args.Handled = true; // masquer la boîte de dialogue WebView2
+                            args.Cancel = false;
+
+                            var operation = args.DownloadOperation;
+                            operation.StateChanged += (downloadSender, eventArgs) =>
+                            {
+                                try
+                                {
+                                    if (operation.State == CoreWebView2DownloadState.Completed)
+                                        UpdateTransferStatus("Transfert terminé : " + Path.GetFileName(destination), Color.LimeGreen);
+                                    else if (operation.State == CoreWebView2DownloadState.Interrupted)
+                                        UpdateTransferStatus("Échec du téléchargement : " + operation.InterruptReason, Color.OrangeRed);
+                                }
+                                catch (Exception ex) { Debug.WriteLine("Suivi téléchargement : " + ex.Message); }
+                            };
+                            UpdateTransferStatus("Réception de " + suggestedName + "…", Color.DeepSkyBlue);
+                        }
+                        catch (Exception ex)
+                        {
+                            args.Cancel = true;
+                            UpdateTransferStatus("Impossible de démarrer le téléchargement : " + ex.Message, Color.OrangeRed);
+                        }
                     };
 
                 } catch (Exception ex) {
@@ -1111,6 +1147,72 @@ namespace ZeroCable
                     }
                 }));
             }
+        }
+
+        static string GetSafeDownloadFileName(string contentDisposition, string downloadUri)
+        {
+            string name = null;
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(contentDisposition))
+                {
+                    var parsed = System.Net.Http.Headers.ContentDispositionHeaderValue.Parse(contentDisposition);
+                    name = parsed.FileNameStar ?? parsed.FileName;
+                    if (!string.IsNullOrWhiteSpace(name))
+                    {
+                        name = name.Trim().Trim('"');
+                        name = Uri.UnescapeDataString(name);
+                    }
+                }
+            }
+            catch { }
+
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                try { name = Path.GetFileName(new Uri(downloadUri).AbsolutePath); } catch { }
+                if (!string.IsNullOrWhiteSpace(name))
+                    try { name = Uri.UnescapeDataString(name); } catch { }
+            }
+
+            if (string.IsNullOrWhiteSpace(name) || name == "/" || name == ".")
+                name = "Fichier_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".bin";
+
+            name = Path.GetFileName(name);
+            foreach (char c in Path.GetInvalidFileNameChars())
+                name = name.Replace(c, '_');
+            return name;
+        }
+
+        static string GetUniqueDownloadPath(string fileName)
+        {
+            string path = Path.Combine(_downloadFolder, fileName);
+            if (!File.Exists(path)) return path;
+
+            string name = Path.GetFileNameWithoutExtension(fileName);
+            string ext = Path.GetExtension(fileName);
+            int index = 1;
+            do
+            {
+                path = Path.Combine(_downloadFolder, name + " (" + index++ + ")" + ext);
+            } while (File.Exists(path));
+            return path;
+        }
+
+        static void UpdateTransferStatus(string message, Color color)
+        {
+            if (_form == null || _form.IsDisposed) return;
+            try
+            {
+                _form.BeginInvoke(new Action(() =>
+                {
+                    if (_status != null)
+                    {
+                        _status.Text = message;
+                        _status.ForeColor = color;
+                    }
+                }));
+            }
+            catch (InvalidOperationException) { }
         }
 
         // ==========================================
