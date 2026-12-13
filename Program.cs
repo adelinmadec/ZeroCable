@@ -49,7 +49,7 @@ namespace ZeroCable
             public DateTime LastSeenUtc { get; set; }
             public List<string> Addresses { get; set; } = new List<string>();
         }
-        static string _downloadFolder = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        static string _downloadFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "ZeroCable");
         static string _lastSaveDirectory = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
 
         static Panel _downloadPanel;
@@ -1114,10 +1114,11 @@ namespace ZeroCable
         }
 
         // ==========================================
-        // TÉLÉCHARGEMENT + GLISSER-DÉPOSER NATIF VERS WINDOWS
-        // Le fichier est temporairement préparé, puis Windows Explorer
-        // choisit lui-même le dossier exact où l'utilisateur le dépose.
-        // Aucun SaveFileDialog et aucun dossier Téléchargements imposé.
+        // TÉLÉCHARGEMENT FIABLE DEPUIS LE TÉLÉPHONE
+        // Les fichiers sont enregistrés dans Downloads\\ZeroCable.
+        // Pas de DoDragDrop déclenché après coup : cette technique
+        // annulait souvent le transfert car aucun bouton de souris
+        // n'était maintenu au moment où Windows lançait le glisser-déposer.
         // ==========================================
         static async void TriggerHttpDownload(string url)
         {
@@ -1140,7 +1141,8 @@ namespace ZeroCable
 
             if (string.IsNullOrWhiteSpace(fileName) || !fileName.Contains("."))
                 fileName = (looksLikeFolder ? "Dossier_" : "Fichier_")
-                    + DateTime.Now.ToString("yyyyMMdd_HHmmss") + (looksLikeFolder ? ".zip" : ".bin");
+                    + DateTime.Now.ToString("yyyyMMdd_HHmmss")
+                    + (looksLikeFolder ? ".zip" : ".bin");
 
             if (looksLikeFolder && !fileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                 fileName += ".zip";
@@ -1148,23 +1150,23 @@ namespace ZeroCable
             foreach (char c in Path.GetInvalidFileNameChars())
                 fileName = fileName.Replace(c, '_');
 
-            string transferDirectory = Path.Combine(
-                Path.GetTempPath(), "ZeroCable", "Outgoing", Guid.NewGuid().ToString("N"));
-            string fullPath = Path.Combine(transferDirectory, fileName);
-
             int index = -1;
+            string partialPath = null;
             try
             {
                 if (_form == null || _form.IsDisposed) return;
+                Directory.CreateDirectory(_downloadFolder);
 
                 _form.BeginInvoke(new Action(() =>
                 {
-                    index = _downloadList.Items.Add($"[Connexion] {fileName}");
-                    _downloadList.TopIndex = _downloadList.Items.Count - 1;
-                    if (!_isDownloadPanelOpen) ToggleDownloadPanel();
+                    if (_downloadList != null)
+                    {
+                        index = _downloadList.Items.Add("[Connexion] " + fileName);
+                        _downloadList.TopIndex = _downloadList.Items.Count - 1;
+                    }
+                    _status.Text = "Réception de " + fileName + "…";
+                    _status.ForeColor = Color.DeepSkyBlue;
                 }));
-
-                Directory.CreateDirectory(transferDirectory);
 
                 using (HttpClient client = new HttpClient())
                 {
@@ -1184,102 +1186,80 @@ namespace ZeroCable
                             try { serverName = Uri.UnescapeDataString(serverName); } catch { }
                             foreach (char c in Path.GetInvalidFileNameChars())
                                 serverName = serverName.Replace(c, '_');
-
                             if (looksLikeFolder && !serverName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                                 serverName += ".zip";
-
                             if (!string.IsNullOrWhiteSpace(serverName))
-                            {
                                 fileName = serverName;
-                                fullPath = Path.Combine(transferDirectory, fileName);
-                            }
                         }
 
+                        string destinationPath = Path.Combine(_downloadFolder, fileName);
+                        if (File.Exists(destinationPath))
+                        {
+                            string name = Path.GetFileNameWithoutExtension(fileName);
+                            string ext = Path.GetExtension(fileName);
+                            destinationPath = Path.Combine(_downloadFolder,
+                                name + "_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + ext);
+                        }
+
+                        partialPath = destinationPath + "." + Guid.NewGuid().ToString("N") + ".part";
                         long totalBytes = response.Content.Headers.ContentLength ?? -1L;
                         long totalRead = 0;
-                        using (var fileStream = new FileStream(fullPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                        long lastUiUpdate = 0;
+
+                        using (var fileStream = new FileStream(partialPath, FileMode.CreateNew,
+                            FileAccess.Write, FileShare.None, 128 * 1024, true))
                         using (var stream = await response.Content.ReadAsStreamAsync())
                         {
-                            byte[] buffer = new byte[64 * 1024];
+                            byte[] buffer = new byte[128 * 1024];
                             int read;
                             while ((read = await stream.ReadAsync(buffer, 0, buffer.Length)) > 0)
                             {
                                 await fileStream.WriteAsync(buffer, 0, read);
                                 totalRead += read;
 
-                                if (totalBytes > 0)
+                                long now = Environment.TickCount64;
+                                if (now - lastUiUpdate >= 250 || (totalBytes > 0 && totalRead >= totalBytes))
                                 {
-                                    int progress = (int)Math.Min(100, totalRead * 100L / totalBytes);
+                                    lastUiUpdate = now;
+                                    int progress = totalBytes > 0
+                                        ? (int)Math.Min(100, totalRead * 100L / totalBytes)
+                                        : -1;
+                                    string progressText = progress >= 0
+                                        ? "[" + progress + "%] " + fileName
+                                        : "Réception : " + fileName + " (" + (totalRead / 1024) + " Ko)";
                                     if (_form != null && !_form.IsDisposed)
                                     {
                                         _form.BeginInvoke(new Action(() =>
                                         {
-                                            if (index >= 0 && index < _downloadList.Items.Count)
-                                            {
-                                                _downloadList.Items[index] = $"[{progress}%] {fileName} — préparation";
-                                                _downloadList.Invalidate();
-                                            }
+                                            _status.Text = progressText;
+                                            if (index >= 0 && _downloadList != null && index < _downloadList.Items.Count)
+                                                _downloadList.Items[index] = progressText;
                                         }));
                                     }
                                 }
                             }
                             await fileStream.FlushAsync();
                         }
-                    }
-                }
 
-                if (!File.Exists(fullPath))
-                    throw new IOException("Le fichier reçu n'existe pas après le téléchargement.");
+                        if (!File.Exists(partialPath) || new FileInfo(partialPath).Length == 0)
+                            throw new IOException("Le serveur n'a envoyé aucun contenu.");
 
-                // Le glisser-déposer OLE est exécuté sur le thread UI.
-                // CF_HDROP permet à l'Explorateur Windows de recevoir un vrai fichier.
-                if (_form == null || _form.IsDisposed)
-                    throw new InvalidOperationException("La fenêtre ZeroCable a été fermée.");
+                        File.Move(partialPath, destinationPath);
+                        partialPath = null;
 
-                var dragCompleted = new TaskCompletionSource<DragDropEffects>(
-                    TaskCreationOptions.RunContinuationsAsynchronously);
-
-                _form.BeginInvoke(new Action(() =>
-                {
-                    try
-                    {
-                        var files = new System.Collections.Specialized.StringCollection();
-                        files.Add(fullPath);
-
-                        var data = new DataObject();
-                        data.SetFileDropList(files);
-
-                        _status.Text = $"Fichier prêt : déposez « {fileName} » dans le dossier Windows souhaité.";
-                        _status.ForeColor = Color.LimeGreen;
-
-                        DragDropEffects effect = _form.DoDragDrop(
-                            data,
-                            DragDropEffects.Copy | DragDropEffects.Move);
-
-                        dragCompleted.TrySetResult(effect);
-                    }
-                    catch (Exception dragError)
-                    {
-                        dragCompleted.TrySetException(dragError);
-                    }
-                }));
-
-                DragDropEffects result = await dragCompleted.Task;
-
-                string finalStatus = result == DragDropEffects.None
-                    ? $"[Annulé] {fileName} — aucun dossier de destination choisi"
-                    : $"[Transféré] {fileName} — déposé dans Windows";
-
-                if (_form != null && !_form.IsDisposed)
-                {
-                    _form.BeginInvoke(new Action(() =>
-                    {
-                        if (index >= 0 && index < _downloadList.Items.Count)
+                        string completedText = "Transfert terminé : " + Path.GetFileName(destinationPath)
+                            + " — " + destinationPath;
+                        if (_form != null && !_form.IsDisposed)
                         {
-                            _downloadList.Items[index] = finalStatus;
-                            _downloadList.Invalidate();
+                            _form.BeginInvoke(new Action(() =>
+                            {
+                                _status.Text = completedText;
+                                _status.ForeColor = Color.LimeGreen;
+                                if (index >= 0 && _downloadList != null && index < _downloadList.Items.Count)
+                                    _downloadList.Items[index] = "[Terminé] " + Path.GetFileName(destinationPath);
+                            }));
                         }
-                    }));
+                    }
                 }
             }
             catch (Exception ex)
@@ -1288,28 +1268,17 @@ namespace ZeroCable
                 {
                     _form.BeginInvoke(new Action(() =>
                     {
-                        if (index >= 0 && index < _downloadList.Items.Count)
-                        {
-                            _downloadList.Items[index] = $"[Erreur] {fileName} : {ex.Message}";
-                            _downloadList.Invalidate();
-                        }
-                        _status.Text = "Transfert impossible : " + ex.Message;
+                        _status.Text = "Échec du transfert : " + ex.Message;
                         _status.ForeColor = Color.OrangeRed;
+                        if (index >= 0 && _downloadList != null && index < _downloadList.Items.Count)
+                            _downloadList.Items[index] = "[Erreur] " + fileName + " : " + ex.Message;
                     }));
                 }
             }
             finally
             {
-                // Le fichier temporaire n'est plus nécessaire après la fin du glisser-déposer.
-                try
-                {
-                    if (Directory.Exists(transferDirectory))
-                        Directory.Delete(transferDirectory, true);
-                }
-                catch (Exception cleanupError)
-                {
-                    Debug.WriteLine("Nettoyage fichier temporaire ZeroCable : " + cleanupError.Message);
-                }
+                try { if (!string.IsNullOrEmpty(partialPath) && File.Exists(partialPath)) File.Delete(partialPath); }
+                catch (Exception cleanupError) { Debug.WriteLine("Nettoyage transfert : " + cleanupError.Message); }
             }
         }
 
