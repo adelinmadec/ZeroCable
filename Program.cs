@@ -979,52 +979,11 @@ namespace ZeroCable
                         }
                     };
 
-                    // Les liens target=_blank (notamment les téléchargements ZIP) sont
-                    // traités séparément. Le téléchargement WebView2 normal, lui, utilise
-                    // directement son moteur natif : pas de seconde requête HttpClient.
-                    _web.CoreWebView2.NewWindowRequested += (sender, args) =>
-                    {
-                        args.Handled = true;
-                        if (!string.IsNullOrWhiteSpace(args.Uri))
-                            TriggerHttpDownload(args.Uri);
-                    };
-
-                    // Téléchargement natif WebView2 : conserve cookies, en-têtes, redirections
-                    // et gestion HTTP du navigateur. On fixe seulement le chemin de sortie.
-                    _web.CoreWebView2.DownloadStarting += (sender, args) =>
-                    {
-                        try
-                        {
-                            Directory.CreateDirectory(_downloadFolder);
-                            string suggestedName = GetSafeDownloadFileName(
-                                args.DownloadOperation.ContentDisposition,
-                                args.DownloadOperation.Uri);
-                            string destination = GetUniqueDownloadPath(suggestedName);
-
-                            args.ResultFilePath = destination;
-                            args.Handled = true; // masquer la boîte de dialogue WebView2
-                            args.Cancel = false;
-
-                            var operation = args.DownloadOperation;
-                            operation.StateChanged += (downloadSender, eventArgs) =>
-                            {
-                                try
-                                {
-                                    if (operation.State == CoreWebView2DownloadState.Completed)
-                                        UpdateTransferStatus("Transfert terminé : " + Path.GetFileName(destination), Color.LimeGreen);
-                                    else if (operation.State == CoreWebView2DownloadState.Interrupted)
-                                        UpdateTransferStatus("Échec du téléchargement : " + operation.InterruptReason, Color.OrangeRed);
-                                }
-                                catch (Exception ex) { Debug.WriteLine("Suivi téléchargement : " + ex.Message); }
-                            };
-                            UpdateTransferStatus("Réception de " + suggestedName + "…", Color.DeepSkyBlue);
-                        }
-                        catch (Exception ex)
-                        {
-                            args.Cancel = true;
-                            UpdateTransferStatus("Impossible de démarrer le téléchargement : " + ex.Message, Color.OrangeRed);
-                        }
-                    };
+                    // Laisser WebView2 gérer nativement les téléchargements, les fenêtres
+                    // et le glisser-déposer sortant, comme un navigateur Chromium normal.
+                    // Ne pas intercepter NewWindowRequested/DownloadStarting : ces
+                    // interceptions forçaient les fichiers dans Downloads\ZeroCable et
+                    // empêchaient le transfert direct vers le dossier Windows survolé.
 
                 } catch (Exception ex) {
                     _status.Text = "Erreur WebView2 : " + ex.Message;
