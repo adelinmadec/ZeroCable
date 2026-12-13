@@ -139,32 +139,11 @@ namespace ZeroCable
                                             await ConnectToPhoneAsync(connection, cancellationToken).ConfigureAwait(false);
                                             if (!cancellationToken.IsCancellationRequested && !IsDisposed)
                                             {
-                                                BeginInvoke(new Action(async () =>
-                                                {
-                                                    _stop.Cancel();
-                                                    try
-                                                    {
-                                                        _status.Text = "Wi-Fi connecté. Attente de l'ouverture complète de ZeroCable…";
-                                                        bool pageOpened = _connected == null || await _connected(connection);
-                                                        _status.Text = pageOpened
-                                                            ? "Page ZeroCable ouverte. Fermeture du scanner…"
-                                                            : "Le Wi-Fi est connecté, mais la page ne s'est pas ouverte. Vérifiez le téléphone et réessayez.";
-                                                        if (!pageOpened) _status.ForeColor = Color.OrangeRed;
-                                                    }
-                                                    catch (Exception ex)
-                                                    {
-                                                        _status.Text = "Erreur lors de l'ouverture : " + ex.GetBaseException().Message;
-                                                        _status.ForeColor = Color.OrangeRed;
-                                                    }
-                                                    finally
-                                                    {
-                                                        if (!IsDisposed)
-                                                        {
-                                                            DialogResult = DialogResult.OK;
-                                                            Close();
-                                                        }
-                                                    }
-                                                }));
+                                                // La capture est libérée à la sortie de ScanLoopAsync.
+                                                // La finalisation s'exécute ensuite sur le thread UI :
+                                                // le scanner se ferme uniquement quand la page ZeroCable
+                                                // confirme que les données du QR ont bien été utilisées.
+                                                BeginInvoke(new Action(() => _ = CompleteConnectionAsync(connection)));
                                             }
                                             return;
                                         }
@@ -203,6 +182,48 @@ namespace ZeroCable
                     }
                     catch (OperationCanceledException) { return; }
                 }
+            }
+        }
+
+        private async Task CompleteConnectionAsync(PhoneQrConnection connection)
+        {
+            if (IsDisposed || _stop.IsCancellationRequested) return;
+
+            try
+            {
+                _status.Text = "QR reconnu. Connexion établie, ouverture de ZeroCable…";
+                _status.ForeColor = Color.FromArgb(0, 240, 255);
+
+                bool pageOpened = _connected == null || await _connected(connection);
+                if (IsDisposed) return;
+
+                if (pageOpened)
+                {
+                    _status.Text = "Téléphone connecté. Fermeture du scanner…";
+                    DialogResult = DialogResult.OK;
+                    _stop.Cancel();
+                    Close();
+                    return;
+                }
+
+                // Le QR était valide, mais la page n'est pas encore utilisable :
+                // garder la fenêtre ouverte et reprendre le scan au lieu de la bloquer.
+                _connecting = false;
+                _status.Text = "QR lu, mais ZeroCable n'est pas encore accessible. Vous pouvez réessayer le scan.";
+                _status.ForeColor = Color.OrangeRed;
+                await Task.Delay(350);
+                if (!IsDisposed && !_stop.IsCancellationRequested)
+                    await ScanLoopAsync(_stop.Token);
+            }
+            catch (Exception ex)
+            {
+                if (IsDisposed) return;
+                _connecting = false;
+                _status.Text = "Erreur de connexion : " + ex.GetBaseException().Message;
+                _status.ForeColor = Color.OrangeRed;
+                await Task.Delay(350);
+                if (!IsDisposed && !_stop.IsCancellationRequested)
+                    await ScanLoopAsync(_stop.Token);
             }
         }
 
