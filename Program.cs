@@ -1747,7 +1747,9 @@ namespace ZeroCable
                 _phonePageConnected = false;
                 _loadingPanel.Visible = true;
                 _web.Visible = false;
-                _qrPanel.Visible = true;
+                // Le QR du PC n'est utile que dans le mode où le PC fournit le hotspot.
+                // En mode normal, ne pas afficher un panneau QR vide pendant la connexion.
+                _qrPanel.Visible = _pcHotspotMode;
                 _manualIpBox.Visible = true;
                 _manualConnectBtn.Visible = true;
                 _retryBtn.Visible = false;
