@@ -96,13 +96,15 @@ namespace ZeroCable
 
         private async Task ScanLoopAsync(CancellationToken cancellationToken)
         {
-            // Retry in a loop rather than recursively calling this async method.
-            // This keeps webcam/OpenCV recovery bounded after repeated failures.
+            // Le QR est d'abord capturé puis la caméra est libérée AVANT
+            // toute connexion Wi-Fi/réseau : la webcam ne reste pas ouverte
+            // pendant que Windows rejoint le hotspot du téléphone.
             while (!cancellationToken.IsCancellationRequested && !IsDisposed)
             {
+                PhoneQrConnection connection = null;
                 try
                 {
-                    await Task.Run(async () =>
+                    connection = await Task.Run(() =>
                     {
                         using (var camera = new VideoCapture(0))
                         using (var detector = new QRCodeDetector())
@@ -113,58 +115,48 @@ namespace ZeroCable
 
                             camera.FrameWidth = 1280;
                             camera.FrameHeight = 720;
-                            while (!cancellationToken.IsCancellationRequested && !IsDisposed && !_connecting)
+                            while (!cancellationToken.IsCancellationRequested && !IsDisposed)
                             {
                                 if (!camera.Read(frame) || frame.Empty())
                                 {
-                                    await Task.Delay(80, cancellationToken).ConfigureAwait(false);
+                                    cancellationToken.ThrowIfCancellationRequested();
+                                    Thread.Sleep(80);
                                     continue;
                                 }
 
                                 string payload = detector.DetectAndDecode(frame, out Point2f[] points);
                                 PostFrame(BitmapConverter.ToBitmap(frame));
-
                                 if (!string.IsNullOrWhiteSpace(payload))
                                 {
-                                    if (!TryParsePayload(payload, out PhoneQrConnection connection, out string error))
+                                    if (!TryParsePayload(payload, out PhoneQrConnection parsed, out string error))
                                     {
                                         SetStatus("QR non reconnu : " + error);
                                     }
                                     else
                                     {
-                                        _connecting = true;
-                                        SetStatus("QR lu. Connexion au hotspot « " + connection.Ssid + " »…");
-                                        try
-                                        {
-                                            await ConnectToPhoneAsync(connection, cancellationToken).ConfigureAwait(false);
-                                            if (!cancellationToken.IsCancellationRequested && !IsDisposed)
-                                            {
-                                                // La capture est libérée à la sortie de ScanLoopAsync.
-                                                // La finalisation s'exécute ensuite sur le thread UI :
-                                                // le scanner se ferme uniquement quand la page ZeroCable
-                                                // confirme que les données du QR ont bien été utilisées.
-                                                BeginInvoke(new Action(() => _ = CompleteConnectionAsync(connection)));
-                                            }
-                                            return;
-                                        }
-                                        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                                        {
-                                            return;
-                                        }
-                                        catch (Exception ex)
-                                        {
-                                            _connecting = false;
-                                            SetStatus("Connexion impossible : " + ex.Message);
-                                            await Task.Delay(1800, cancellationToken).ConfigureAwait(false);
-                                        }
+                                        // Retourner ferme immédiatement VideoCapture/Mat/Detector.
+                                        return parsed;
                                     }
                                 }
-                                await Task.Delay(45, cancellationToken).ConfigureAwait(false);
+                                Thread.Sleep(45);
                             }
+                            return null;
                         }
                     }, cancellationToken).ConfigureAwait(true);
 
-                    // Normal exit means the form is closing or a connection succeeded.
+                    if (connection == null || cancellationToken.IsCancellationRequested || IsDisposed)
+                        return;
+
+                    _connecting = true;
+                    SetStatus("QR lu. Caméra fermée. Connexion au hotspot « " + connection.Ssid + " »…");
+
+                    // À ce point, le bloc using de la webcam est déjà terminé.
+                    await ConnectToPhoneAsync(connection, cancellationToken).ConfigureAwait(true);
+
+                    if (!cancellationToken.IsCancellationRequested && !IsDisposed)
+                    {
+                        BeginInvoke(new Action(() => _ = CompleteConnectionAsync(connection)));
+                    }
                     return;
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -174,8 +166,10 @@ namespace ZeroCable
                 catch (Exception ex)
                 {
                     if (cancellationToken.IsCancellationRequested || IsDisposed) return;
+                    _connecting = false;
                     string detail = ex.GetBaseException()?.Message ?? ex.Message;
-                    SetStatus("Échec du scan : " + detail + " | Nouvelle tentative automatique dans 2 secondes…");
+                    SetStatus((connection == null ? "Échec du scan : " : "Connexion impossible : ") +
+                        detail + " | Nouvelle tentative automatique dans 2 secondes…");
                     try
                     {
                         await Task.Delay(2000, cancellationToken).ConfigureAwait(true);
