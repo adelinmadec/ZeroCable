@@ -34,6 +34,7 @@ namespace ZeroCable
         private readonly Button _permissionButton;
         private readonly CancellationTokenSource _stop = new CancellationTokenSource();
         private readonly Func<PhoneQrConnection, Task<bool>> _connected;
+        private static PhoneQrHotspotScanner _activeScanner;
         private bool _connecting;
 
         private PhoneQrHotspotScanner(Func<PhoneQrConnection, Task<bool>> connected)
@@ -91,7 +92,30 @@ namespace ZeroCable
         public static void ShowScanner(IWin32Window owner, Func<PhoneQrConnection, Task<bool>> connected)
         {
             using (var form = new PhoneQrHotspotScanner(connected))
-                form.ShowDialog(owner);
+            {
+                _activeScanner = form;
+                try { form.ShowDialog(owner); }
+                finally { if (ReferenceEquals(_activeScanner, form)) _activeScanner = null; }
+            }
+        }
+
+        // Appelé dès que ZeroCable a identifié le téléphone et son IP, même si
+        // la détection vient du beacon UDP ou du serveur d'enregistrement plutôt que du QR.
+        public static void NotifyPhoneDetected(string host, int port)
+        {
+            var scanner = _activeScanner;
+            if (scanner == null || scanner.IsDisposed || !scanner.IsHandleCreated) return;
+            try
+            {
+                scanner.BeginInvoke(new Action(() =>
+                {
+                    if (scanner.IsDisposed) return;
+                    scanner._status.Text = $"Téléphone détecté : {host}:{port}. Fermeture du scanner…";
+                    scanner._stop.Cancel();
+                    scanner.Close();
+                }));
+            }
+            catch { }
         }
 
         private async Task ScanLoopAsync(CancellationToken cancellationToken)
