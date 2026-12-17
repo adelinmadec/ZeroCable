@@ -128,43 +128,65 @@ namespace ZeroCable
                 PhoneQrConnection connection = null;
                 try
                 {
+                    SetStatus("Ouverture rapide de la webcam…");
                     connection = await Task.Run(() =>
                     {
-                        using (var camera = new VideoCapture(0))
-                        using (var detector = new QRCodeDetector())
-                        using (var frame = new Mat())
+                        // DirectShow démarre généralement plus vite sur Windows que
+                        // le backend automatique. Repli sur MSMF puis backend par défaut.
+                        using (var camera = new VideoCapture(0, VideoCaptureAPIs.DSHOW))
                         {
+                            if (!camera.IsOpened())
+                            {
+                                camera.Release();
+                                camera.Open(0, VideoCaptureAPIs.MSMF);
+                            }
+                            if (!camera.IsOpened())
+                            {
+                                camera.Release();
+                                camera.Open(0);
+                            }
                             if (!camera.IsOpened())
                                 throw new IOException("Webcam inaccessible ou déjà utilisée.");
 
-                            camera.FrameWidth = 1280;
-                            camera.FrameHeight = 720;
-                            while (!cancellationToken.IsCancellationRequested && !IsDisposed)
-                            {
-                                if (!camera.Read(frame) || frame.Empty())
-                                {
-                                    cancellationToken.ThrowIfCancellationRequested();
-                                    Thread.Sleep(80);
-                                    continue;
-                                }
+                            // VGA suffit pour décoder le QR et réduit le temps de démarrage.
+                            camera.Set(VideoCaptureProperties.FrameWidth, 640);
+                            camera.Set(VideoCaptureProperties.FrameHeight, 480);
+                            camera.Set(VideoCaptureProperties.Fps, 30);
+                            camera.Set(VideoCaptureProperties.BufferSize, 1);
 
-                                string payload = detector.DetectAndDecode(frame, out Point2f[] points);
-                                PostFrame(BitmapConverter.ToBitmap(frame));
-                                if (!string.IsNullOrWhiteSpace(payload))
+                            using (var detector = new QRCodeDetector())
+                            using (var frame = new Mat())
+                            {
+                                int previewCounter = 0;
+                                while (!cancellationToken.IsCancellationRequested && !IsDisposed)
                                 {
-                                    if (!TryParsePayload(payload, out PhoneQrConnection parsed, out string error))
+                                    if (!camera.Read(frame) || frame.Empty())
                                     {
-                                        SetStatus("QR non reconnu : " + error);
+                                        cancellationToken.ThrowIfCancellationRequested();
+                                        Thread.Sleep(30);
+                                        continue;
                                     }
-                                    else
+
+                                    string payload = detector.DetectAndDecode(frame, out Point2f[] points);
+                                    // Limiter la conversion bitmap de l'aperçu à environ 8 i/s.
+                                    if ((previewCounter++ % 4) == 0)
+                                        PostFrame(BitmapConverter.ToBitmap(frame));
+
+                                    if (!string.IsNullOrWhiteSpace(payload))
                                     {
-                                        // Retourner ferme immédiatement VideoCapture/Mat/Detector.
-                                        return parsed;
+                                        if (!TryParsePayload(payload, out PhoneQrConnection parsed, out string error))
+                                        {
+                                            SetStatus("QR non reconnu : " + error);
+                                        }
+                                        else
+                                        {
+                                            // Retourner libère immédiatement la caméra.
+                                            return parsed;
+                                        }
                                     }
                                 }
-                                Thread.Sleep(45);
+                                return null;
                             }
-                            return null;
                         }
                     }, cancellationToken).ConfigureAwait(true);
 
