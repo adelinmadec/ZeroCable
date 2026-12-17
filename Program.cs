@@ -1664,6 +1664,9 @@ namespace ZeroCable
 
         static void LoadPage(string host, int port)
         {
+            // La détection du téléphone et de son IP suffit à fermer la fenêtre webcam.
+            // Cela couvre aussi les détections UDP et l'enregistrement automatique.
+            PhoneQrHotspotScanner.NotifyPhoneDetected(host, port);
             _isSearching = false;
             if (_form == null || _form.IsDisposed) return;
 
