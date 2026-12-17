@@ -473,6 +473,58 @@ namespace ZeroCable
                 graphics.DrawLine(pen, x - 3f, 0f, x + 93f, bounds.Height);
         }
 
+        static void DrawNebulaBackground(object sender, PaintEventArgs e)
+        {
+            Rectangle bounds = ((Control)sender).ClientRectangle;
+            if (bounds.Width <= 0 || bounds.Height <= 0) return;
+            using (var brush = new LinearGradientBrush(bounds,
+                Color.FromArgb(7, 12, 29), Color.FromArgb(17, 28, 57), 35f))
+                e.Graphics.FillRectangle(brush, bounds);
+
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var gridPen = new Pen(Color.FromArgb(18, 40, 115, 175), 1f))
+            {
+                for (int x = 0; x < bounds.Width; x += 42)
+                    e.Graphics.DrawLine(gridPen, x, 0, x, bounds.Height);
+                for (int y = 0; y < bounds.Height; y += 42)
+                    e.Graphics.DrawLine(gridPen, 0, y, bounds.Width, y);
+            }
+
+            using (var glowPen = new Pen(Color.FromArgb(95, 0, 205, 255), 1.4f))
+            {
+                int inset = 14;
+                int corner = 34;
+                e.Graphics.DrawLine(glowPen, inset, inset, inset + corner, inset);
+                e.Graphics.DrawLine(glowPen, inset, inset, inset, inset + corner);
+                e.Graphics.DrawLine(glowPen, bounds.Width - inset, inset, bounds.Width - inset - corner, inset);
+                e.Graphics.DrawLine(glowPen, bounds.Width - inset, inset, bounds.Width - inset, inset + corner);
+                e.Graphics.DrawLine(glowPen, inset, bounds.Height - inset, inset + corner, bounds.Height - inset);
+                e.Graphics.DrawLine(glowPen, inset, bounds.Height - inset, inset, bounds.Height - inset - corner);
+                e.Graphics.DrawLine(glowPen, bounds.Width - inset, bounds.Height - inset, bounds.Width - inset - corner, bounds.Height - inset);
+                e.Graphics.DrawLine(glowPen, bounds.Width - inset, bounds.Height - inset, bounds.Width - inset, bounds.Height - inset - corner);
+            }
+        }
+
+        static void StyleNeonButton(Button button, Color accent)
+        {
+            button.FlatStyle = FlatStyle.Flat;
+            button.FlatAppearance.BorderSize = 1;
+            button.FlatAppearance.BorderColor = accent;
+            button.FlatAppearance.MouseOverBackColor = Color.FromArgb(48, accent.R, accent.G, accent.B);
+            button.FlatAppearance.MouseDownBackColor = Color.FromArgb(85, accent.R, accent.G, accent.B);
+            button.Cursor = Cursors.Hand;
+            button.UseVisualStyleBackColor = false;
+            button.Padding = new Padding(8, 2, 8, 2);
+            button.MouseEnter += (sender, args) =>
+            {
+                if (button.Enabled) button.ForeColor = Color.White;
+            };
+            button.MouseLeave += (sender, args) =>
+            {
+                if (button.Enabled) button.ForeColor = Color.FromArgb(225, 245, 255);
+            };
+        }
+
         static void BuildUI()
         {
             _form = new Form {
@@ -480,17 +532,30 @@ namespace ZeroCable
                 Width = 800,
                 Height = 600,
                 StartPosition = FormStartPosition.CenterScreen,
-                BackColor = Color.FromArgb(18, 24, 38),
+                BackColor = Color.FromArgb(7, 12, 29),
+                MinimumSize = new Size(900, 620),
                 WindowState = FormWindowState.Maximized
             };
 
-            _loadingPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(18, 24, 38) };
+            _loadingPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(7, 12, 29) };
+            _loadingPanel.Paint += DrawNebulaBackground;
+
+            var brandTitle = new Label {
+                Text = "ZERO CABLE  //  WIRELESS BRIDGE",
+                Location = new Point(30, 18),
+                Size = new Size(360, 28),
+                ForeColor = Color.FromArgb(105, 225, 255),
+                BackColor = Color.Transparent,
+                Font = new Font("Segoe UI Semibold", 11, FontStyle.Bold),
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            _loadingPanel.Controls.Add(brandTitle);
 
             _status = new Label {
                 Text = "Initialisation de ZeroCable…",
-                Location = new Point(20, 24),
+                Location = new Point(20, 48),
                 Width = Math.Max(300, _form.ClientSize.Width - 40),
-                Height = 54,
+                Height = 42,
                 TextAlign = ContentAlignment.MiddleCenter,
                 ForeColor = Color.FromArgb(0, 240, 255),
                 Font = new Font("Segoe UI", 16, FontStyle.Bold)
@@ -544,7 +609,7 @@ namespace ZeroCable
                 Font = new Font("Segoe UI", 9, FontStyle.Bold),
                 Visible = true
             };
-            _manualConnectBtn.FlatAppearance.BorderSize = 0;
+            StyleNeonButton(_manualConnectBtn, Color.FromArgb(0, 220, 255));
             _form.AcceptButton = _manualConnectBtn;
 
             _scanPhoneQrBtn = new Button {
@@ -555,7 +620,7 @@ namespace ZeroCable
                 FlatStyle = FlatStyle.Flat,
                 Font = new Font("Segoe UI", 10, FontStyle.Bold)
             };
-            _scanPhoneQrBtn.FlatAppearance.BorderSize = 0;
+            StyleNeonButton(_scanPhoneQrBtn, Color.FromArgb(0, 220, 255));
             _scanPhoneQrBtn.Click += (s, e) => {
                 _scanPhoneQrBtn.Enabled = false;
                 try {
@@ -579,7 +644,7 @@ namespace ZeroCable
                 FlatStyle = FlatStyle.Flat,
                 Font = new Font("Segoe UI", 10, FontStyle.Bold)
             };
-            _pcHotspotModeBtn.FlatAppearance.BorderColor = Color.FromArgb(0, 190, 220);
+            StyleNeonButton(_pcHotspotModeBtn, Color.FromArgb(85, 135, 255));
             _pcHotspotModeBtn.Click += (s, e) => {
                 _pcHotspotMode = true;
                 _qrPanel.Visible = true;
@@ -606,7 +671,7 @@ namespace ZeroCable
                 Font = new Font("Segoe UI", 9, FontStyle.Bold),
                 Visible = false
             };
-            _refreshPcQrBtn.FlatAppearance.BorderColor = Color.FromArgb(0, 190, 220);
+            StyleNeonButton(_refreshPcQrBtn, Color.FromArgb(0, 220, 255));
             _refreshPcQrBtn.Click += (s, e) => {
                 _pcHotspotMode = true;
                 SetupPcQr();
@@ -628,7 +693,7 @@ namespace ZeroCable
                 Font = new Font("Segoe UI", 10, FontStyle.Bold),
                 Visible = true
             };
-            _retryBtn.FlatAppearance.BorderColor = Color.FromArgb(0, 190, 220);
+            StyleNeonButton(_retryBtn, Color.FromArgb(145, 105, 255));
             _retryBtn.Click += (s, e) => {
                 _retryBtn.Enabled = false;
                 _status.Text = "Recherche automatique du téléphone sur le réseau…";
@@ -678,7 +743,8 @@ namespace ZeroCable
             _qrPanel = new Panel {
                 Size = new Size(260, 270),
                 Location = new Point(30, 180),
-                BackColor = Color.FromArgb(25, 36, 54),
+                BackColor = Color.FromArgb(12, 24, 48),
+                BorderStyle = BorderStyle.FixedSingle,
                 Anchor = AnchorStyles.Top,
                 Visible = false
             };
@@ -689,7 +755,8 @@ namespace ZeroCable
             };
             _qrInfo = new Label {
                 Location = new Point(8, 224), Size = new Size(244, 38),
-                ForeColor = Color.FromArgb(0, 240, 255),
+                ForeColor = Color.FromArgb(110, 235, 255),
+                BackColor = Color.FromArgb(12, 24, 48),
                 Font = new Font("Segoe UI", 9, FontStyle.Bold),
                 TextAlign = ContentAlignment.MiddleCenter,
                 Text = "SCANNEZ POUR CONNECTER LE TÉLÉPHONE",
@@ -707,7 +774,7 @@ namespace ZeroCable
                 int available = Math.Max(620, _loadingPanel.ClientSize.Width - margin * 2);
                 int gap = 12;
                 int left = margin;
-                int top = 112;
+                int top = 122;
 
                 // Réserve à gauche le champ IP ET son bouton Connexion côte à côte.
                 // Les autres commandes restent regroupées dans la colonne de droite.
@@ -719,7 +786,7 @@ namespace ZeroCable
 
                 // Statut WebView2 / connexion toujours visible en haut.
                 _status.Left = margin;
-                _status.Top = 24;
+                _status.Top = 48;
                 _status.Width = Math.Max(300, _loadingPanel.ClientSize.Width - margin * 2);
 
                 _manualIpBox.Left = left;
