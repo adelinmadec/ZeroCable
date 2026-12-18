@@ -104,8 +104,13 @@ namespace ZeroCable
                 }
             };
             _qrFallbackTimer.Start();
-            StartAutoDiscovery();
-            StartKnownPhoneReconnectMonitor();
+            // Démarrer la découverte seulement après la création effective du handle WinForms.
+            // Sinon BeginInvoke peut échouer au démarrage et empêcher la connexion automatique.
+            _form.Shown += (sender, args) =>
+            {
+                StartAutoDiscovery();
+                StartKnownPhoneReconnectMonitor();
+            };
             _form.FormClosing += (sender, args) => { try { _logoSweepTimer?.Stop(); _logoSweepTimer?.Dispose(); } catch { } StopNetworkListeners(); };
             Application.Run(_form);
         }
