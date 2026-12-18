@@ -482,31 +482,105 @@ namespace ZeroCable
         {
             Rectangle bounds = ((Control)sender).ClientRectangle;
             if (bounds.Width <= 0 || bounds.Height <= 0) return;
-            using (var brush = new LinearGradientBrush(bounds,
-                Color.FromArgb(7, 12, 29), Color.FromArgb(17, 28, 57), 35f))
-                e.Graphics.FillRectangle(brush, bounds);
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
 
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var gridPen = new Pen(Color.FromArgb(18, 40, 115, 175), 1f))
+            using (var baseBrush = new LinearGradientBrush(bounds,
+                Color.FromArgb(4, 8, 23), Color.FromArgb(18, 22, 58), 42f))
+                g.FillRectangle(baseBrush, bounds);
+
+            // Soft cyan and violet nebula blooms.
+            void Bloom(float cx, float cy, float radius, Color center)
             {
-                for (int x = 0; x < bounds.Width; x += 42)
-                    e.Graphics.DrawLine(gridPen, x, 0, x, bounds.Height);
-                for (int y = 0; y < bounds.Height; y += 42)
-                    e.Graphics.DrawLine(gridPen, 0, y, bounds.Width, y);
+                using (var path = new GraphicsPath())
+                {
+                    path.AddEllipse(cx - radius, cy - radius, radius * 2f, radius * 2f);
+                    using (var glow = new PathGradientBrush(path))
+                    {
+                        glow.CenterColor = center;
+                        glow.SurroundColors = new[] { Color.FromArgb(0, center.R, center.G, center.B) };
+                        g.FillPath(glow, path);
+                    }
+                }
+            }
+            Bloom(bounds.Width * .16f, bounds.Height * .22f, Math.Max(150, bounds.Width * .30f), Color.FromArgb(38, 0, 165, 255));
+            Bloom(bounds.Width * .88f, bounds.Height * .78f, Math.Max(170, bounds.Width * .33f), Color.FromArgb(32, 125, 65, 255));
+            Bloom(bounds.Width * .52f, bounds.Height * .48f, Math.Max(100, bounds.Width * .18f), Color.FromArgb(18, 0, 225, 235));
+
+            // Fine technical grid.
+            using (var gridPen = new Pen(Color.FromArgb(18, 65, 135, 205), 1f))
+            {
+                for (int x = 0; x < bounds.Width; x += 38) g.DrawLine(gridPen, x, 0, x, bounds.Height);
+                for (int y = 0; y < bounds.Height; y += 38) g.DrawLine(gridPen, 0, y, bounds.Width, y);
             }
 
-            using (var glowPen = new Pen(Color.FromArgb(95, 0, 205, 255), 1.4f))
+            // Perspective floor gives the screen a subtle sci-fi depth.
+            int horizon = (int)(bounds.Height * .66f);
+            PointF vanishing = new PointF(bounds.Width * .5f, horizon);
+            using (var floorPen = new Pen(Color.FromArgb(25, 0, 205, 255), 1f))
             {
-                int inset = 14;
-                int corner = 34;
-                e.Graphics.DrawLine(glowPen, inset, inset, inset + corner, inset);
-                e.Graphics.DrawLine(glowPen, inset, inset, inset, inset + corner);
-                e.Graphics.DrawLine(glowPen, bounds.Width - inset, inset, bounds.Width - inset - corner, inset);
-                e.Graphics.DrawLine(glowPen, bounds.Width - inset, inset, bounds.Width - inset, inset + corner);
-                e.Graphics.DrawLine(glowPen, inset, bounds.Height - inset, inset + corner, bounds.Height - inset);
-                e.Graphics.DrawLine(glowPen, inset, bounds.Height - inset, inset, bounds.Height - inset - corner);
-                e.Graphics.DrawLine(glowPen, bounds.Width - inset, bounds.Height - inset, bounds.Width - inset - corner, bounds.Height - inset);
-                e.Graphics.DrawLine(glowPen, bounds.Width - inset, bounds.Height - inset, bounds.Width - inset, bounds.Height - inset - corner);
+                for (int x = -bounds.Width; x <= bounds.Width * 2; x += 90)
+                    g.DrawLine(floorPen, vanishing, new PointF(x, bounds.Height));
+                for (int i = 1; i <= 7; i++)
+                {
+                    float t = i / 7f;
+                    float y = horizon + (bounds.Height - horizon) * t * t;
+                    g.DrawLine(floorPen, 0, y, bounds.Width, y);
+                }
+            }
+
+            // Connected HUD points, kept deliberately low contrast behind the controls.
+            PointF[] nodes =
+            {
+                new PointF(bounds.Width*.10f,bounds.Height*.20f), new PointF(bounds.Width*.28f,bounds.Height*.13f),
+                new PointF(bounds.Width*.43f,bounds.Height*.25f), new PointF(bounds.Width*.65f,bounds.Height*.16f),
+                new PointF(bounds.Width*.84f,bounds.Height*.30f), new PointF(bounds.Width*.17f,bounds.Height*.54f),
+                new PointF(bounds.Width*.39f,bounds.Height*.46f), new PointF(bounds.Width*.72f,bounds.Height*.55f),
+                new PointF(bounds.Width*.91f,bounds.Height*.67f)
+            };
+            int[,] links = { {0,1},{1,2},{2,3},{3,4},{0,5},{2,6},{6,7},{7,8},{5,6} };
+            using (var linkPen = new Pen(Color.FromArgb(30, 45, 185, 245), 1f))
+            using (var nodePen = new Pen(Color.FromArgb(105, 0, 220, 255), 1f))
+            using (var nodeBrush = new SolidBrush(Color.FromArgb(105, 25, 190, 255)))
+            {
+                for (int i = 0; i < links.GetLength(0); i++)
+                    g.DrawLine(linkPen, nodes[links[i,0]], nodes[links[i,1]]);
+                foreach (PointF p in nodes)
+                {
+                    g.FillEllipse(nodeBrush, p.X-2.2f, p.Y-2.2f, 4.4f, 4.4f);
+                    g.DrawEllipse(nodePen, p.X-5f, p.Y-5f, 10f, 10f);
+                }
+            }
+
+            // Orbital interface detail.
+            float ox = bounds.Width * .82f, oy = bounds.Height * .22f;
+            using (var ringPen = new Pen(Color.FromArgb(31, 70, 190, 255), 1f))
+            {
+                g.DrawEllipse(ringPen, ox-72, oy-24, 144, 48);
+                g.DrawEllipse(ringPen, ox-52, oy-52, 104, 104);
+                g.DrawArc(ringPen, ox-88, oy-88, 176, 176, 205, 105);
+            }
+
+            // Soft scan lines and neon corner brackets.
+            using (var scanPen = new Pen(Color.FromArgb(8, 120, 175, 220), 1f))
+                for (int y = 0; y < bounds.Height; y += 5) g.DrawLine(scanPen, 0, y, bounds.Width, y);
+
+            using (var glowPen = new Pen(Color.FromArgb(125, 0, 205, 255), 1.4f))
+            using (var softPen = new Pen(Color.FromArgb(32, 95, 110, 255), 4f))
+            {
+                int m = 14, c = 38;
+                Point[][] corners =
+                {
+                    new[] { new Point(m,m+c), new Point(m,m), new Point(m+c,m) },
+                    new[] { new Point(bounds.Width-m-c,m), new Point(bounds.Width-m,m), new Point(bounds.Width-m,m+c) },
+                    new[] { new Point(m,bounds.Height-m-c), new Point(m,bounds.Height-m), new Point(m+c,bounds.Height-m) },
+                    new[] { new Point(bounds.Width-m-c,bounds.Height-m), new Point(bounds.Width-m,bounds.Height-m), new Point(bounds.Width-m,bounds.Height-m-c) }
+                };
+                foreach (Point[] corner in corners)
+                {
+                    g.DrawLines(softPen, corner);
+                    g.DrawLines(glowPen, corner);
+                }
             }
         }
 
