@@ -37,6 +37,11 @@ namespace ZeroCable
         static int _connectedPort = 8080;
 
         static volatile bool _isSearching = false;
+        // Un seul client HTTP réutilisé évite de créer des sockets à chaque IP testée.
+        static readonly HttpClient _discoveryHttpClient = new HttpClient
+        {
+            Timeout = TimeSpan.FromMilliseconds(900)
+        };
         static string _configFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZeroCable_IPs.txt");
         static string _deviceRegistryFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZeroCable", "phone_devices.json");
 
@@ -1696,17 +1701,19 @@ namespace ZeroCable
 
         static bool CheckIp(string host, int port)
         {
-            try {
-                using (var client = new HttpClient()) {
-                    client.Timeout = TimeSpan.FromMilliseconds(900);
-                    client.DefaultRequestHeaders.ConnectionClose = true;
-                    using (var response = client.GetAsync($"http://{host}:{port}/ping").GetAwaiter().GetResult()) {
-                        if (!response.IsSuccessStatusCode) return false;
-                        string body = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
-                        return string.Equals(body.Trim(), "pong", StringComparison.OrdinalIgnoreCase);
-                    }
+            try
+            {
+                using (var response = _discoveryHttpClient.GetAsync($"http://{host}:{port}/ping").GetAwaiter().GetResult())
+                {
+                    if (!response.IsSuccessStatusCode) return false;
+                    string body = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                    return string.Equals(body.Trim(), "pong", StringComparison.OrdinalIgnoreCase);
                 }
-            } catch { return false; }
+            }
+            catch (OperationCanceledException) { return false; }
+            catch (HttpRequestException) { return false; }
+            catch (SocketException) { return false; }
+            catch { return false; }
         }
 
         // Attend la confirmation WebView2 : le scanner ne se ferme qu'après le chargement réel.
@@ -1739,7 +1746,6 @@ namespace ZeroCable
 
             _connectedPort = port;
             _form.BeginInvoke(new Action(() => {
-                string wifiName = GetCurrentWifiName();
                 _status.Text = $"Adresse détectée : {host}:{port} — vérification de la connexion…";
                 _status.ForeColor = Color.Orange;
                 // La détection seule ne confirme pas que le téléphone est accessible.
