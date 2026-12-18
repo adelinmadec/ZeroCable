@@ -55,7 +55,7 @@ namespace ZeroCable
                 BackColor = Color.Black
             };
             _preview = new PictureBox {
-                Size = new Size(640, 480),
+                Size = new System.Drawing.Size(640, 480),
                 BackColor = Color.Black,
                 SizeMode = PictureBoxSizeMode.Zoom,
                 Anchor = AnchorStyles.None
@@ -301,8 +301,8 @@ namespace ZeroCable
                 (double)availableHeight / frameHeight));
             int width = Math.Max(1, (int)Math.Round(frameWidth * scale));
             int height = Math.Max(1, (int)Math.Round(frameHeight * scale));
-            _preview.Size = new Size(width, height);
-            _preview.Location = new Point(
+            _preview.Size = new System.Drawing.Size(width, height);
+            _preview.Location = new System.Drawing.Point(
                 Math.Max(0, (availableWidth - width) / 2),
                 Math.Max(0, (availableHeight - height) / 2));
         }
