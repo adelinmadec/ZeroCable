@@ -587,20 +587,87 @@ namespace ZeroCable
         static void StyleNeonButton(Button button, Color accent)
         {
             button.FlatStyle = FlatStyle.Flat;
-            button.FlatAppearance.BorderSize = 1;
-            button.FlatAppearance.BorderColor = accent;
-            button.FlatAppearance.MouseOverBackColor = Color.FromArgb(48, accent.R, accent.G, accent.B);
-            button.FlatAppearance.MouseDownBackColor = Color.FromArgb(85, accent.R, accent.G, accent.B);
+            button.FlatAppearance.BorderSize = 2;
+            button.FlatAppearance.BorderColor = Color.FromArgb(190, accent);
+            button.FlatAppearance.MouseOverBackColor = Color.FromArgb(70, accent);
+            button.FlatAppearance.MouseDownBackColor = Color.FromArgb(125, accent);
+            button.BackColor = Color.FromArgb(13, 30, 53);
+            button.ForeColor = Color.FromArgb(232, 250, 255);
+            button.Font = new Font("Segoe UI Semibold", 10.5f, FontStyle.Bold);
             button.Cursor = Cursors.Hand;
             button.UseVisualStyleBackColor = false;
-            button.Padding = new Padding(8, 2, 8, 2);
+            button.Padding = new Padding(10, 4, 10, 4);
+            button.TabStop = true;
+
+            bool hovered = false;
+            bool pressed = false;
             button.MouseEnter += (sender, args) =>
             {
-                if (button.Enabled) button.ForeColor = Color.White;
+                if (!button.Enabled) return;
+                hovered = true;
+                button.ForeColor = Color.White;
+                button.BackColor = Color.FromArgb(34, 55, 86);
+                button.FlatAppearance.BorderColor = Color.FromArgb(255, accent);
+                button.Invalidate();
             };
             button.MouseLeave += (sender, args) =>
             {
-                if (button.Enabled) button.ForeColor = Color.FromArgb(225, 245, 255);
+                hovered = false;
+                pressed = false;
+                if (button.Enabled)
+                {
+                    button.ForeColor = Color.FromArgb(232, 250, 255);
+                    button.BackColor = Color.FromArgb(13, 30, 53);
+                    button.FlatAppearance.BorderColor = Color.FromArgb(190, accent);
+                }
+                button.Invalidate();
+            };
+            button.MouseDown += (sender, args) =>
+            {
+                if (!button.Enabled || args.Button != MouseButtons.Left) return;
+                pressed = true;
+                button.BackColor = Color.FromArgb(62, 30, 75);
+                button.FlatAppearance.BorderColor = Color.White;
+                button.Invalidate();
+            };
+            button.MouseUp += (sender, args) =>
+            {
+                pressed = false;
+                if (button.Enabled)
+                {
+                    button.BackColor = hovered ? Color.FromArgb(34, 55, 86) : Color.FromArgb(13, 30, 53);
+                    button.FlatAppearance.BorderColor = hovered ? Color.FromArgb(255, accent) : Color.FromArgb(190, accent);
+                }
+                button.Invalidate();
+            };
+            button.EnabledChanged += (sender, args) =>
+            {
+                button.ForeColor = button.Enabled ? Color.FromArgb(232, 250, 255) : Color.FromArgb(105, 125, 145);
+                button.BackColor = button.Enabled ? Color.FromArgb(13, 30, 53) : Color.FromArgb(20, 25, 36);
+                button.FlatAppearance.BorderColor = button.Enabled ? Color.FromArgb(190, accent) : Color.FromArgb(65, 75, 90);
+                button.Invalidate();
+            };
+            button.Paint += (sender, args) =>
+            {
+                if (!button.Enabled) return;
+                Graphics g = args.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                Rectangle r = button.ClientRectangle;
+                r.Width -= 2;
+                r.Height -= 2;
+                if (r.Width < 4 || r.Height < 4) return;
+
+                // Bright inner edge and restrained glow make hover/press states obvious.
+                Color glow = pressed ? Color.White : (hovered ? Color.FromArgb(245, accent) : Color.FromArgb(95, accent));
+                using (var pen = new Pen(glow, hovered || pressed ? 2f : 1f))
+                    g.DrawRectangle(pen, r);
+                if (hovered || pressed)
+                {
+                    using (var shine = new LinearGradientBrush(
+                        new Rectangle(2, 2, Math.Max(1, r.Width - 2), Math.Max(1, r.Height / 2)),
+                        Color.FromArgb(30, accent), Color.FromArgb(0, accent), 90f))
+                        g.FillRectangle(shine, 3, 3, Math.Max(1, r.Width - 2), Math.Max(1, r.Height / 2));
+                }
             };
         }
 
