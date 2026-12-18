@@ -30,6 +30,8 @@ namespace ZeroCable
     internal sealed class PhoneQrHotspotScanner : Form
     {
         private readonly PictureBox _preview;
+        private readonly Panel _previewHost;
+        private int _framePostPending;
         private readonly Label _status;
         private readonly Button _permissionButton;
         private readonly CancellationTokenSource _stop = new CancellationTokenSource();
@@ -41,16 +43,26 @@ namespace ZeroCable
         {
             _connected = connected;
             Text = "ZeroCable — Scanner le QR du téléphone";
-            Width = 760;
-            Height = 590;
+            Width = 700;
+            Height = 620;
             StartPosition = FormStartPosition.CenterParent;
             BackColor = Color.FromArgb(18, 24, 38);
 
-            _preview = new PictureBox {
+            // Keep the preview at the camera frame's 4:3 ratio (640x480).
+            // Center it and scale down proportionally only when the window is smaller.
+            _previewHost = new Panel {
                 Dock = DockStyle.Fill,
-                BackColor = Color.Black,
-                SizeMode = PictureBoxSizeMode.Zoom
+                BackColor = Color.Black
             };
+            _preview = new PictureBox {
+                Size = new Size(640, 480),
+                BackColor = Color.Black,
+                SizeMode = PictureBoxSizeMode.Zoom,
+                Anchor = AnchorStyles.None
+            };
+            _previewHost.Controls.Add(_preview);
+            _previewHost.Resize += (s, e) => FitPreviewToHost(640, 480);
+            _previewHost.HandleCreated += (s, e) => FitPreviewToHost(640, 480);
             var bottomPanel = new Panel {
                 Dock = DockStyle.Bottom,
                 Height = 104,
@@ -76,7 +88,7 @@ namespace ZeroCable
             _permissionButton.Click += (s, e) => OpenCameraPrivacySettings();
             bottomPanel.Controls.Add(_status);
             bottomPanel.Controls.Add(_permissionButton);
-            Controls.Add(_preview);
+            Controls.Add(_previewHost);
             Controls.Add(bottomPanel);
             Shown += async (s, e) => await ScanLoopAsync(_stop.Token);
             FormClosing += (s, e) => _stop.Cancel();
@@ -279,19 +291,56 @@ namespace ZeroCable
             }
         }
 
+        private void FitPreviewToHost(int frameWidth, int frameHeight)
+        {
+            if (_previewHost == null || _preview == null) return;
+            int availableWidth = Math.Max(1, _previewHost.ClientSize.Width);
+            int availableHeight = Math.Max(1, _previewHost.ClientSize.Height);
+            double scale = Math.Min(1.0, Math.Min(
+                (double)availableWidth / frameWidth,
+                (double)availableHeight / frameHeight));
+            int width = Math.Max(1, (int)Math.Round(frameWidth * scale));
+            int height = Math.Max(1, (int)Math.Round(frameHeight * scale));
+            _preview.Size = new Size(width, height);
+            _preview.Location = new Point(
+                Math.Max(0, (availableWidth - width) / 2),
+                Math.Max(0, (availableHeight - height) / 2));
+        }
+
         private void PostFrame(Bitmap bitmap)
         {
             if (IsDisposed || !IsHandleCreated) { bitmap.Dispose(); return; }
+
+            // Keep at most one pending UI frame so old images cannot build up
+            // in the message queue and make the preview appear delayed or offset.
+            if (Interlocked.Exchange(ref _framePostPending, 1) != 0)
+            {
+                bitmap.Dispose();
+                return;
+            }
+
             try
             {
                 BeginInvoke(new Action(() => {
-                    if (IsDisposed) { bitmap.Dispose(); return; }
-                    Image previous = _preview.Image;
-                    _preview.Image = bitmap;
-                    previous?.Dispose();
+                    try
+                    {
+                        if (IsDisposed) { bitmap.Dispose(); return; }
+                        FitPreviewToHost(bitmap.Width, bitmap.Height);
+                        Image previous = _preview.Image;
+                        _preview.Image = bitmap;
+                        previous?.Dispose();
+                    }
+                    finally
+                    {
+                        Interlocked.Exchange(ref _framePostPending, 0);
+                    }
                 }));
             }
-            catch { bitmap.Dispose(); }
+            catch
+            {
+                bitmap.Dispose();
+                Interlocked.Exchange(ref _framePostPending, 0);
+            }
         }
 
         private void SetStatus(string message)
