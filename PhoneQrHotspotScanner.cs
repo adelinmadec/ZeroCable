@@ -43,26 +43,30 @@ namespace ZeroCable
         {
             _connected = connected;
             Text = "ZeroCable — Scanner le QR du téléphone";
-            Width = 700;
-            Height = 620;
+            // Fenêtre compacte : aperçu 4:3 de 480x360, sans agrandir l'image webcam.
+            Width = 540;
+            Height = 500;
+            MinimumSize = new System.Drawing.Size(500, 460);
+            MaximumSize = new System.Drawing.Size(540, 500);
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
             StartPosition = FormStartPosition.CenterParent;
             BackColor = Color.FromArgb(18, 24, 38);
 
-            // Keep the preview at the camera frame's 4:3 ratio (640x480).
-            // Center it and scale down proportionally only when the window is smaller.
+            // Aperçu compact 4:3 (480x360), adapté à la fenêtre et jamais agrandi.
             _previewHost = new Panel {
                 Dock = DockStyle.Fill,
                 BackColor = Color.Black
             };
             _preview = new PictureBox {
-                Size = new System.Drawing.Size(640, 480),
+                Size = new System.Drawing.Size(480, 360),
                 BackColor = Color.Black,
                 SizeMode = PictureBoxSizeMode.Zoom,
                 Anchor = AnchorStyles.None
             };
             _previewHost.Controls.Add(_preview);
-            _previewHost.Resize += (s, e) => FitPreviewToHost(640, 480);
-            _previewHost.HandleCreated += (s, e) => FitPreviewToHost(640, 480);
+            _previewHost.Resize += (s, e) => FitPreviewToHost(480, 360);
+            _previewHost.HandleCreated += (s, e) => FitPreviewToHost(480, 360);
             var bottomPanel = new Panel {
                 Dock = DockStyle.Bottom,
                 Height = 104,
@@ -179,10 +183,22 @@ namespace ZeroCable
                                         continue;
                                     }
 
+                                    // 15 analyses/s suffisent pour un QR et réduisent la charge CPU.
+                                    // L'image webcam reste en 640x480 pour conserver une bonne lecture.
+                                    if ((previewCounter++ % 2) != 0) continue;
+
                                     string payload = detector.DetectAndDecode(frame, out Point2f[] points);
-                                    // Limiter la conversion bitmap de l'aperçu à environ 8 i/s.
-                                    if ((previewCounter++ % 4) == 0)
-                                        PostFrame(BitmapConverter.ToBitmap(frame));
+
+                                    // Ne pas convertir une image si l'interface traite déjà la précédente.
+                                    // L'aperçu est réduit à 480x360 pour correspondre à la fenêtre.
+                                    if (Volatile.Read(ref _framePostPending) == 0)
+                                    {
+                                        using (var previewFrame = new Mat())
+                                        {
+                                            Cv2.Resize(frame, previewFrame, new OpenCvSharp.Size(480, 360), 0, 0, InterpolationFlags.Area);
+                                            PostFrame(BitmapConverter.ToBitmap(previewFrame));
+                                        }
+                                    }
 
                                     if (!string.IsNullOrWhiteSpace(payload))
                                     {
@@ -325,7 +341,7 @@ namespace ZeroCable
                     try
                     {
                         if (IsDisposed) { bitmap.Dispose(); return; }
-                        FitPreviewToHost(bitmap.Width, bitmap.Height);
+                        FitPreviewToHost(480, 360);
                         Image previous = _preview.Image;
                         _preview.Image = bitmap;
                         previous?.Dispose();
