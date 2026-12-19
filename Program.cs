@@ -106,11 +106,8 @@ namespace ZeroCable
             _qrFallbackTimer.Start();
             // Démarrer la découverte seulement après la création effective du handle WinForms.
             // Sinon BeginInvoke peut échouer au démarrage et empêcher la connexion automatique.
-            _form.Shown += (sender, args) =>
-            {
-                StartAutoDiscovery();
-                StartKnownPhoneReconnectMonitor();
-            };
+            // La découverte démarre après l'initialisation de WebView2 (voir Form.Load).
+            // Cela évite de détecter le téléphone puis d'attendre jusqu'à 10 s que le navigateur soit prêt.
             _form.FormClosing += (sender, args) => { try { _logoSweepTimer?.Stop(); _logoSweepTimer?.Dispose(); } catch { } StopNetworkListeners(); };
             Application.Run(_form);
         }
@@ -1168,6 +1165,11 @@ namespace ZeroCable
                     var env = await CoreWebView2Environment.CreateAsync(null, null);
                     await _web.EnsureCoreWebView2Async(env);
 
+                    // WebView2 est maintenant prêt : lancer seulement maintenant la découverte
+                    // pour que la navigation démarre immédiatement dès que le téléphone répond.
+                    StartAutoDiscovery();
+                    StartKnownPhoneReconnectMonitor();
+
                     _web.CoreWebView2.Settings.AreDevToolsEnabled = false;
                     _web.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
                     _web.CoreWebView2.Settings.IsStatusBarEnabled = false;
@@ -1177,6 +1179,10 @@ namespace ZeroCable
                             // On masque les options de jumelage uniquement après
                             // confirmation réelle : la page du téléphone est chargée.
                             _phonePageConnected = true;
+                            // Fermer aussi le scanner si la connexion automatique a gagné
+                            // la course pendant qu'il était encore ouvert.
+                            PhoneQrHotspotScanner.NotifyPhoneDetected(
+                                _web.Source?.Host ?? "", _connectedPort);
                             _loadingPanel.Visible = false;
                             _web.Visible = true;
                         } else {
