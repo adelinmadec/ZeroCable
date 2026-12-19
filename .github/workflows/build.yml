@@ -1,4 +1,4 @@
-name: Build Windows EXE
+name: Build Windows EXE and Installer
 
 on:
   push:
@@ -28,9 +28,28 @@ jobs:
       - name: Publish single-file EXE
         run: dotnet publish ZeroCable.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true
 
-      - name: Upload Windows EXE
+      - name: Upload portable Windows EXE
         uses: actions/upload-artifact@v4
         with:
           name: ZeroCable-Windows-x64
           path: bin/Release/net8.0-windows/win-x64/publish/ZeroCable.exe
           if-no-files-found: error
+          retention-days: 30
+
+      - name: Install Inno Setup
+        run: choco install innosetup --yes --no-progress
+
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force installer-output | Out-Null
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
+
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZeroCable-Windows-Installer
+          path: installer-output/ZeroCable-Setup-1.0.0.exe
+          if-no-files-found: error
+          retention-days: 30
