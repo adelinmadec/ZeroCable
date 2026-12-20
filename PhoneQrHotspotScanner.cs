@@ -305,7 +305,7 @@ namespace ZeroCable
                                 {
                                     try
                                     {
-                                        PhoneQrConnection detected = await qrTask.ConfigureAwait(false);
+                                        PhoneQrConnection detected = qrTask.GetAwaiter().GetResult();
                                         if (detected != null) return detected;
                                     }
                                     catch (OperationCanceledException) { }
