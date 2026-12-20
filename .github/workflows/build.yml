@@ -2,7 +2,7 @@ name: Build Windows EXE and Installer
 
 on:
   push:
-    branches: ["main", "master"]
+    branches: ["main", "master", "rewrite/clean-windows-client"]
   workflow_dispatch:
 
 permissions:
