@@ -494,7 +494,7 @@ namespace ZeroCable
             if (string.IsNullOrWhiteSpace(info.Ip))
             {
                 // Première découverte : une seule tentative normale.
-                string discoveredUrl = await Program.FindPhoneByDeviceIdAsync(info.DeviceId, 15).ConfigureAwait(false);
+                string discoveredUrl = await Program.FindPhoneByDeviceIdAsync(info.DeviceId, 6).ConfigureAwait(false);
 
                 // Deuxième tentative UNIQUEMENT si la première n'a rien trouvé.
                 if (string.IsNullOrWhiteSpace(discoveredUrl))
@@ -519,7 +519,7 @@ namespace ZeroCable
                 info.Port = discoveredUri.Port;
             }
 
-            DateTime deadline = DateTime.UtcNow.AddSeconds(65);
+            DateTime deadline = DateTime.UtcNow.AddSeconds(20);
             Exception lastError = null;
             while (DateTime.UtcNow < deadline && !cancellationToken.IsCancellationRequested)
             {
@@ -536,7 +536,7 @@ namespace ZeroCable
                 {
                     lastError = ex;
                 }
-                await Task.Delay(1000, cancellationToken).ConfigureAwait(false);
+                await Task.Delay(500, cancellationToken).ConfigureAwait(false);
             }
 
             throw new TimeoutException("Le Wi-Fi est connecté, mais le serveur ZeroCable du téléphone ne répond pas. " +
