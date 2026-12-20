@@ -332,6 +332,90 @@ namespace ZeroCable
             }
         }
 
+        // Repli réseau pour les QR récents : certaines versions Android ou certains pare-feu
+        // bloquent le beacon UDP 8888. Après la connexion au SSID du QR, rechercher le
+        // serveur HTTP ZeroCable sur le sous-réseau Wi-Fi réellement connecté.
+        internal static async Task<string> FindPhoneOnCurrentWifiAsync(int port = 8080, int timeoutSeconds = 15)
+        {
+            var wifiNetworks = new List<(string Prefix, List<string> Gateways)>();
+            var otherPrivateNetworks = new List<string>();
+            var ownAddresses = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (ni.OperationalStatus != OperationalStatus.Up ||
+                    ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                try
+                {
+                    var properties = ni.GetIPProperties();
+                    foreach (UnicastIPAddressInformation info in properties.UnicastAddresses)
+                    {
+                        IPAddress address = info.Address;
+                        if (address.AddressFamily != AddressFamily.InterNetwork || !IsPrivateIPv4(address)) continue;
+                        byte[] b = address.GetAddressBytes();
+                        if (b[3] == 0 || b[3] == 255) continue;
+                        ownAddresses.Add(address.ToString());
+                        string prefix = $"{b[0]}.{b[1]}.{b[2]}";
+                        if (!otherPrivateNetworks.Contains(prefix)) otherPrivateNetworks.Add(prefix);
+                        if (ni.NetworkInterfaceType == NetworkInterfaceType.Wireless80211)
+                        {
+                            var entry = wifiNetworks.FirstOrDefault(x => x.Prefix == prefix);
+                            if (entry.Prefix == null)
+                            {
+                                entry = (prefix, new List<string>());
+                                wifiNetworks.Add(entry);
+                            }
+                            foreach (GatewayIPAddressInformation gateway in properties.GatewayAddresses)
+                                if (gateway.Address.AddressFamily == AddressFamily.InterNetwork && IsPrivateIPv4(gateway.Address) &&
+                                    !entry.Gateways.Contains(gateway.Address.ToString()))
+                                    entry.Gateways.Add(gateway.Address.ToString());
+                        }
+                    }
+                }
+                catch (Exception ex) { Debug.WriteLine("[QR-FALLBACK] Interface : " + ex.Message); }
+            }
+
+            // Priorité aux interfaces Wi-Fi. Repli sur les autres interfaces privées
+            // uniquement si Windows ne fournit pas de type Wireless80211.
+            var prefixes = wifiNetworks.Count > 0
+                ? wifiNetworks.Select(x => x.Prefix).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+                : otherPrivateNetworks;
+            var candidates = new List<string>();
+            foreach (var network in wifiNetworks)
+                foreach (string gateway in network.Gateways)
+                    if (!ownAddresses.Contains(gateway) && !candidates.Contains(gateway)) candidates.Add(gateway);
+            foreach (string prefix in prefixes)
+                for (int host = 1; host <= 254; host++)
+                {
+                    string candidate = prefix + "." + host;
+                    if (!ownAddresses.Contains(candidate) && !candidates.Contains(candidate)) candidates.Add(candidate);
+                }
+
+            if (candidates.Count == 0) return null;
+            Debug.WriteLine($"[QR-FALLBACK] Scan de {candidates.Count} adresses sur le Wi-Fi, port {port}.");
+            using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Max(5, timeoutSeconds))))
+            {
+                string found = null;
+                try
+                {
+                    await Parallel.ForEachAsync(candidates,
+                        new ParallelOptions { MaxDegreeOfParallelism = 48, CancellationToken = timeout.Token },
+                        async (candidate, token) =>
+                        {
+                            if (Volatile.Read(ref found) != null) return;
+                            bool available = await Task.Run(() => CheckIp(candidate, port), token).ConfigureAwait(false);
+                            if (available && Interlocked.CompareExchange(ref found, candidate, null) == null)
+                            {
+                                Debug.WriteLine("[QR-FALLBACK] Serveur ZeroCable trouvé : " + candidate);
+                                timeout.Cancel();
+                            }
+                        }).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) { }
+                return found == null ? null : $"http://{found}:{port}/";
+            }
+        }
+
         static void CleanupSessionData()
         {
             // Effacer uniquement les informations de connexion et le profil temporaire.
