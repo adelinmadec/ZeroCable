@@ -954,7 +954,22 @@ namespace ZeroCable
                         SavePhoneIdentity(connection.DeviceId, connection.Signature, connection.Name, connection.Ip, connection.Port);
                         _status.Text = $"Téléphone {connection.Name} détecté : chargement de la page…";
                         _status.ForeColor = Color.Orange;
-                        return await LoadPageAndWaitAsync(connection.Ip, connection.Port);
+                        bool opened = await LoadPageAndWaitAsync(connection.Ip, connection.Port);
+                        if (opened)
+                        {
+                            // Enregistrer l'adresse réellement utilisée avec succès, jamais
+                            // uniquement l'adresse éventuellement périmée du QR.
+                            ConnectionCache.Save(new CachedConnection
+                            {
+                                Ssid = connection.Ssid,
+                                Pass = connection.Password,
+                                Did = connection.DeviceId,
+                                Port = connection.Port,
+                                Ip = connection.Ip,
+                                Name = connection.Name
+                            });
+                        }
+                        return opened;
                     });
                 } finally {
                     if (!_form.IsDisposed) _scanPhoneQrBtn.Enabled = true;
@@ -1388,12 +1403,6 @@ namespace ZeroCable
 
                     await _web.EnsureCoreWebView2Async(env);
 
-                    // Ne jamais reconnecter aveuglément une ancienne IP : elle peut appartenir
-                    // à un autre appareil. La reconnexion automatique se fait par beacon UDP
-                    // et DeviceId persistant, puis l'IP courante est réapprise.
-                    // La recherche réseau reste disponible en solution de secours.
-                    StartAutoDiscovery();
-
                     _web.CoreWebView2.Settings.AreDevToolsEnabled = false;
                     _web.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
                     _web.CoreWebView2.Settings.IsStatusBarEnabled = false;
@@ -1428,6 +1437,13 @@ namespace ZeroCable
                             _qrPanel.BringToFront();
                         }
                     };
+
+                    // Reconnexion persistante : après WebView2 et ses écouteurs, mais avant
+                    // la découverte générale. Si le cache ne permet pas de retrouver le téléphone,
+                    // le flux de découverte existant reste inchangé.
+                    bool restoredFromCache = await TryAutoReconnectCachedAsync();
+                    if (!restoredFromCache)
+                        StartAutoDiscovery();
 
                     // Laisser WebView2 gérer nativement les téléchargements, les fenêtres
                     // et le glisser-déposer sortant, comme un navigateur Chromium normal.
@@ -1964,6 +1980,166 @@ namespace ZeroCable
                 }
             };
             _knownPhoneReconnectTimer.Start();
+        }
+
+        // Reconnexion au dernier téléphone jumelé. Le moteur de découverte UDP existant
+        // reste inchangé ; cette couche ne fait que restaurer le Wi-Fi et réutiliser le cache.
+        static async Task<bool> TryAutoReconnectCachedAsync()
+        {
+            CachedConnection cached = ConnectionCache.Load();
+            if (cached == null || string.IsNullOrWhiteSpace(cached.Ssid) ||
+                string.IsNullOrWhiteSpace(cached.Did) || cached.Port < 1 || cached.Port > 65535)
+                return false;
+
+            try
+            {
+                _status.Text = "Reconnexion au téléphone enregistré…";
+                _status.ForeColor = Color.Orange;
+                _loadingPanel.Visible = true;
+                _web.Visible = false;
+
+                await EnsureCachedWifiAsync(cached);
+                
+                string host = null;
+                // L'IP réellement validée au dernier lancement est le chemin le plus rapide.
+                if (!string.IsNullOrWhiteSpace(cached.Ip) &&
+                    await Task.Run(() => CheckIp(cached.Ip, cached.Port)))
+                    host = cached.Ip;
+
+                // Si l'ancienne IP ne répond plus, retrouver le même téléphone par son DID.
+                if (host == null)
+                {
+                    string announced = await FindPhoneByDeviceIdAsync(cached.Did, 8);
+                    if (Uri.TryCreate(announced, UriKind.Absolute, out Uri announcedUri) &&
+                        announcedUri.Scheme == Uri.UriSchemeHttp &&
+                        IPAddress.TryParse(announcedUri.Host, out IPAddress announcedIp) &&
+                        IsPrivateIPv4(announcedIp))
+                    {
+                        host = announcedIp.ToString();
+                        cached.Port = announcedUri.Port;
+                    }
+                }
+
+                // Dernier repli : balayage du réseau Wi-Fi actif, toujours sur la racine HTTP.
+                if (host == null)
+                {
+                    string found = await FindPhoneOnCurrentWifiAsync(cached.Port, 12);
+                    if (Uri.TryCreate(found, UriKind.Absolute, out Uri foundUri) &&
+                        foundUri.Scheme == Uri.UriSchemeHttp &&
+                        IPAddress.TryParse(foundUri.Host, out IPAddress foundIp) &&
+                        IsPrivateIPv4(foundIp))
+                    {
+                        host = foundIp.ToString();
+                        cached.Port = foundUri.Port;
+                    }
+                }
+
+                if (host == null || !await Task.Run(() => CheckIp(host, cached.Port)))
+                    throw new TimeoutException("Le téléphone enregistré n'a pas été retrouvé.");
+
+                bool opened = await LoadPageAndWaitAsync(host, cached.Port);
+                if (!opened)
+                    throw new TimeoutException("La page ZeroCable n'a pas pu être chargée.");
+
+                cached.Ip = host;
+                ConnectionCache.Save(cached);
+                SaveIpToMemory(host, cached.Port);
+                SavePhoneIdentity(cached.Did, cached.Did, cached.Name, host, cached.Port);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("[CACHE-RECONNECT] " + ex);
+                _phonePageConnected = false;
+                Interlocked.Exchange(ref _connectionClaimed, 0);
+                _loadingPanel.Visible = true;
+                _web.Visible = false;
+                _status.Text = "Reconnexion automatique impossible : " + ex.GetBaseException().Message +
+                    " — scannez le QR pour rétablir la connexion.";
+                _status.ForeColor = Color.OrangeRed;
+                return false;
+            }
+        }
+
+        static async Task EnsureCachedWifiAsync(CachedConnection cached)
+        {
+            string current = await Task.Run(() => GetCurrentWifiName());
+            if (string.Equals(current, cached.Ssid, StringComparison.OrdinalIgnoreCase))
+                return; // Ne jamais interrompre un Wi-Fi déjà correct.
+
+            string hash;
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+                hash = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(cached.Ssid)))
+                    .Replace("-", "").Substring(0, 12);
+            string profileName = "ZeroCable-" + hash;
+
+            string profileXml;
+            if (string.IsNullOrEmpty(cached.Pass))
+            {
+                profileXml = $@"<?xml version=""1.0""?><WLANProfile xmlns=""http://www.microsoft.com/networking/WLAN/profile/v1""><name>{System.Security.SecurityElement.Escape(profileName)}</name><SSIDConfig><SSID><name>{System.Security.SecurityElement.Escape(cached.Ssid)}</name></SSID></SSIDConfig><connectionType>ESS</connectionType><connectionMode>auto</connectionMode><MSM><security><authEncryption><authentication>open</authentication><encryption>none</encryption><useOneX>false</useOneX></authEncryption></security></MSM></WLANProfile>";
+            }
+            else
+            {
+                profileXml = $@"<?xml version=""1.0""?><WLANProfile xmlns=""http://www.microsoft.com/networking/WLAN/profile/v1""><name>{System.Security.SecurityElement.Escape(profileName)}</name><SSIDConfig><SSID><name>{System.Security.SecurityElement.Escape(cached.Ssid)}</name></SSID></SSIDConfig><connectionType>ESS</connectionType><connectionMode>auto</connectionMode><MSM><security><authEncryption><authentication>WPA2PSK</authentication><encryption>AES</encryption><useOneX>false</useOneX></authEncryption><sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>{System.Security.SecurityElement.Escape(cached.Pass)}</keyMaterial></sharedKey></security></MSM></WLANProfile>";
+            }
+
+            string xmlPath = Path.Combine(Path.GetTempPath(), "zerocable-cache-" + Guid.NewGuid().ToString("N") + ".xml");
+            try
+            {
+                await File.WriteAllTextAsync(xmlPath, profileXml, new UTF8Encoding(false));
+                using (var process = new Process())
+                {
+                    process.StartInfo = new ProcessStartInfo
+                    {
+                        FileName = "netsh", UseShellExecute = false,
+                        RedirectStandardOutput = true, RedirectStandardError = true,
+                        CreateNoWindow = true
+                    };
+                    process.StartInfo.ArgumentList.Add("wlan");
+                    process.StartInfo.ArgumentList.Add("add");
+                    process.StartInfo.ArgumentList.Add("profile");
+                    process.StartInfo.ArgumentList.Add("filename=" + xmlPath);
+                    process.StartInfo.ArgumentList.Add("user=current");
+                    process.Start();
+                    string stdout = await process.StandardOutput.ReadToEndAsync();
+                    string stderr = await process.StandardError.ReadToEndAsync();
+                    await process.WaitForExitAsync();
+                    if (process.ExitCode != 0 && !stdout.Contains("already exists", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // Le profil peut déjà exister : on tente la connexion même si add a refusé.
+                        Debug.WriteLine("[CACHE-WLAN] " + stdout + " " + stderr);
+                    }
+                }
+
+                using (var process = new Process())
+                {
+                    process.StartInfo = new ProcessStartInfo
+                    {
+                        FileName = "netsh", UseShellExecute = false,
+                        RedirectStandardOutput = true, RedirectStandardError = true,
+                        CreateNoWindow = true
+                    };
+                    process.StartInfo.ArgumentList.Add("wlan");
+                    process.StartInfo.ArgumentList.Add("connect");
+                    process.StartInfo.ArgumentList.Add("name=" + profileName);
+                    process.StartInfo.ArgumentList.Add("ssid=" + cached.Ssid);
+                    process.Start();
+                    await process.WaitForExitAsync();
+                    if (process.ExitCode != 0)
+                        throw new InvalidOperationException("Windows n'a pas pu lancer la connexion au Wi-Fi enregistré.");
+                }
+            }
+            finally { try { if (File.Exists(xmlPath)) File.Delete(xmlPath); } catch { } }
+
+            DateTime deadline = DateTime.UtcNow.AddSeconds(25);
+            while (DateTime.UtcNow < deadline)
+            {
+                string active = await Task.Run(() => GetCurrentWifiName());
+                if (string.Equals(active, cached.Ssid, StringComparison.OrdinalIgnoreCase))
+                    return;
+                await Task.Delay(250);
+            }
+            throw new TimeoutException("Impossible de rejoindre le Wi-Fi enregistré « " + cached.Ssid + " ».");
         }
 
         static void StartAutoDiscovery()
