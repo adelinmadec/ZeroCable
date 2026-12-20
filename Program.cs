@@ -706,28 +706,46 @@ namespace ZeroCable
         static void StyleNeonButton(Button button, Color accent)
         {
             button.FlatStyle = FlatStyle.Flat;
-            button.FlatAppearance.BorderSize = 2;
-            button.FlatAppearance.BorderColor = Color.FromArgb(190, accent);
-            button.FlatAppearance.MouseOverBackColor = Color.FromArgb(70, accent);
-            button.FlatAppearance.MouseDownBackColor = Color.FromArgb(125, accent);
-            button.BackColor = Color.FromArgb(13, 30, 53);
-            button.ForeColor = Color.FromArgb(232, 250, 255);
-            button.Font = new Font("Segoe UI Semibold", 13f, FontStyle.Bold);
-            button.MinimumSize = new Size(button.MinimumSize.Width, 46);
+            button.FlatAppearance.BorderSize = 0;
+            button.FlatAppearance.MouseOverBackColor = Color.FromArgb(35, 42, 68);
+            button.FlatAppearance.MouseDownBackColor = Color.FromArgb(48, 42, 82);
+            button.BackColor = Color.FromArgb(13, 23, 43);
+            button.ForeColor = Color.FromArgb(235, 248, 255);
+            button.Font = new Font("Segoe UI Semibold", 10.5f, FontStyle.Bold);
+            button.MinimumSize = new Size(button.MinimumSize.Width, 48);
             button.Cursor = Cursors.Hand;
             button.UseVisualStyleBackColor = false;
-            button.Padding = new Padding(10, 4, 10, 4);
+            button.Padding = new Padding(14, 5, 12, 5);
             button.TabStop = true;
 
             bool hovered = false;
             bool pressed = false;
+            void UpdateRoundedRegion()
+            {
+                if (button.Width < 8 || button.Height < 8) return;
+                using (var path = new GraphicsPath())
+                {
+                    int radius = Math.Min(12, Math.Min(button.Width, button.Height) / 4);
+                    int d = radius * 2;
+                    path.AddArc(0, 0, d, d, 180, 90);
+                    path.AddArc(button.Width - d - 1, 0, d, d, 270, 90);
+                    path.AddArc(button.Width - d - 1, button.Height - d - 1, d, d, 0, 90);
+                    path.AddArc(0, button.Height - d - 1, d, d, 90, 90);
+                    path.CloseFigure();
+                    Region previous = button.Region;
+                    button.Region = new Region(path);
+                    if (previous != null) previous.Dispose();
+                }
+            }
+            UpdateRoundedRegion();
+            button.Resize += (sender, args) => UpdateRoundedRegion();
+
             button.MouseEnter += (sender, args) =>
             {
                 if (!button.Enabled) return;
                 hovered = true;
                 button.ForeColor = Color.White;
-                button.BackColor = Color.FromArgb(34, 55, 86);
-                button.FlatAppearance.BorderColor = Color.FromArgb(255, accent);
+                button.BackColor = Color.FromArgb(27, 43, 69);
                 button.Invalidate();
             };
             button.MouseLeave += (sender, args) =>
@@ -736,9 +754,8 @@ namespace ZeroCable
                 pressed = false;
                 if (button.Enabled)
                 {
-                    button.ForeColor = Color.FromArgb(232, 250, 255);
-                    button.BackColor = Color.FromArgb(13, 30, 53);
-                    button.FlatAppearance.BorderColor = Color.FromArgb(190, accent);
+                    button.ForeColor = Color.FromArgb(235, 248, 255);
+                    button.BackColor = Color.FromArgb(13, 23, 43);
                 }
                 button.Invalidate();
             };
@@ -746,47 +763,66 @@ namespace ZeroCable
             {
                 if (!button.Enabled || args.Button != MouseButtons.Left) return;
                 pressed = true;
-                button.BackColor = Color.FromArgb(62, 30, 75);
-                button.FlatAppearance.BorderColor = Color.White;
+                button.BackColor = Color.FromArgb(39, 37, 73);
                 button.Invalidate();
             };
             button.MouseUp += (sender, args) =>
             {
                 pressed = false;
                 if (button.Enabled)
-                {
-                    button.BackColor = hovered ? Color.FromArgb(34, 55, 86) : Color.FromArgb(13, 30, 53);
-                    button.FlatAppearance.BorderColor = hovered ? Color.FromArgb(255, accent) : Color.FromArgb(190, accent);
-                }
+                    button.BackColor = hovered ? Color.FromArgb(27, 43, 69) : Color.FromArgb(13, 23, 43);
                 button.Invalidate();
             };
             button.EnabledChanged += (sender, args) =>
             {
-                button.ForeColor = button.Enabled ? Color.FromArgb(232, 250, 255) : Color.FromArgb(105, 125, 145);
-                button.BackColor = button.Enabled ? Color.FromArgb(13, 30, 53) : Color.FromArgb(20, 25, 36);
-                button.FlatAppearance.BorderColor = button.Enabled ? Color.FromArgb(190, accent) : Color.FromArgb(65, 75, 90);
+                button.ForeColor = button.Enabled ? Color.FromArgb(235, 248, 255) : Color.FromArgb(105, 125, 145);
+                button.BackColor = button.Enabled ? Color.FromArgb(13, 23, 43) : Color.FromArgb(20, 25, 36);
                 button.Invalidate();
             };
             button.Paint += (sender, args) =>
             {
-                if (!button.Enabled) return;
                 Graphics g = args.Graphics;
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 Rectangle r = button.ClientRectangle;
                 r.Width -= 2;
                 r.Height -= 2;
-                if (r.Width < 4 || r.Height < 4) return;
+                if (r.Width < 8 || r.Height < 8) return;
 
-                // Bright inner edge and restrained glow make hover/press states obvious.
-                Color glow = pressed ? Color.White : (hovered ? Color.FromArgb(245, accent) : Color.FromArgb(95, accent));
-                using (var pen = new Pen(glow, hovered || pressed ? 2f : 1f))
-                    g.DrawRectangle(pen, r);
+                using (var path = new GraphicsPath())
+                {
+                    int radius = Math.Min(11, Math.Min(r.Width, r.Height) / 4);
+                    int d = radius * 2;
+                    path.AddArc(r.Left, r.Top, d, d, 180, 90);
+                    path.AddArc(r.Right - d, r.Top, d, d, 270, 90);
+                    path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+                    path.AddArc(r.Left, r.Bottom - d, d, d, 90, 90);
+                    path.CloseFigure();
+
+                    Color edge = pressed ? Color.White :
+                        (hovered ? Color.FromArgb(245, accent) : Color.FromArgb(150, accent));
+                    using (var pen = new Pen(edge, hovered || pressed ? 1.8f : 1.1f))
+                        g.DrawPath(pen, path);
+                }
+
+                // Slim luminous marker: clear visual hierarchy without a heavy neon frame.
+                using (var marker = new LinearGradientBrush(
+                    new Rectangle(7, 10, 3, Math.Max(8, r.Height - 20)),
+                    Color.FromArgb(80, accent), accent, 90f))
+                using (var markerPath = new GraphicsPath())
+                {
+                    markerPath.AddRectangle(new Rectangle(7, 10, 3, Math.Max(8, r.Height - 20)));
+                    g.FillPath(marker, markerPath);
+                }
+
                 if (hovered || pressed)
                 {
-                    using (var shine = new LinearGradientBrush(
-                        new Rectangle(2, 2, Math.Max(1, r.Width - 2), Math.Max(1, r.Height / 2)),
-                        Color.FromArgb(30, accent), Color.FromArgb(0, accent), 90f))
-                        g.FillRectangle(shine, 3, 3, Math.Max(1, r.Width - 2), Math.Max(1, r.Height / 2));
+                    using (var glow = new Pen(Color.FromArgb(55, accent), 4f))
+                    {
+                        glow.LineJoin = LineJoin.Round;
+                        Rectangle glowRect = Rectangle.Inflate(r, -3, -3);
+                        if (glowRect.Width > 8 && glowRect.Height > 8)
+                            g.DrawRectangle(glow, glowRect);
+                    }
                 }
             };
         }
