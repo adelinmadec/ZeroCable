@@ -527,7 +527,7 @@ namespace ZeroCable
                 try
                 {
                     await RunNetshAsync(new[] { "wlan", "connect", "name=" + profileName, "ssid=" + info.Ssid }, cancellationToken).ConfigureAwait(false);
-                    await WaitForSsidAsync(info.Ssid, TimeSpan.FromSeconds(20), cancellationToken).ConfigureAwait(false);
+                    await WaitForSsidAsync(info.Ssid, TimeSpan.FromSeconds(15), cancellationToken).ConfigureAwait(false);
                 }
                 catch when (profileExists && !cancellationToken.IsCancellationRequested)
                 {
@@ -535,7 +535,7 @@ namespace ZeroCable
                     // le profil ZeroCable correspondant à ce SSID, puis retenter.
                     await InstallWlanProfileAsync(profileName, info, cancellationToken, replaceExisting: true).ConfigureAwait(false);
                     await RunNetshAsync(new[] { "wlan", "connect", "name=" + profileName, "ssid=" + info.Ssid }, cancellationToken).ConfigureAwait(false);
-                    await WaitForSsidAsync(info.Ssid, TimeSpan.FromSeconds(20), cancellationToken).ConfigureAwait(false);
+                    await WaitForSsidAsync(info.Ssid, TimeSpan.FromSeconds(15), cancellationToken).ConfigureAwait(false);
                 }
             }
 
