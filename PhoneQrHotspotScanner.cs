@@ -44,21 +44,23 @@ namespace ZeroCable
         {
             _connected = connected;
             Text = "ZeroCable — Scanner le QR du téléphone";
-            // Grande fenêtre de scan, comme dans la version qui fonctionnait.
-            Width = 760;
-            Height = 590;
-            MinimumSize = new System.Drawing.Size(700, 540);
+            // Fenêtre compacte de scan : conserver une petite caméra à l’écran.
+            Width = 540;
+            Height = 500;
+            MinimumSize = new System.Drawing.Size(500, 450);
             StartPosition = FormStartPosition.CenterParent;
             BackColor = Color.FromArgb(18, 24, 38);
 
-            // Aperçu grand format, comme dans l'ancienne fenêtre.
+            // Aperçu compact : l’image reste limitée à 480 × 360.
             _previewHost = new Panel { Dock = DockStyle.Fill, BackColor = Color.Black };
             _preview = new PictureBox {
-                Dock = DockStyle.Fill,
+                Size = new System.Drawing.Size(480, 360),
                 BackColor = Color.Black,
-                SizeMode = PictureBoxSizeMode.Zoom
+                SizeMode = PictureBoxSizeMode.Zoom,
+                Anchor = AnchorStyles.None
             };
             _previewHost.Controls.Add(_preview);
+            _previewHost.Resize += (s, e) => FitPreviewToHost(480, 360);
             var bottomPanel = new Panel {
                 Dock = DockStyle.Bottom,
                 Height = 104,
@@ -86,7 +88,7 @@ namespace ZeroCable
             bottomPanel.Controls.Add(_permissionButton);
             Controls.Add(_previewHost);
             Controls.Add(bottomPanel);
-            Shown += async (s, e) => await ScanLoopAsync(_stop.Token);
+            Shown += async (s, e) => { FitPreviewToHost(480, 360); await ScanLoopAsync(_stop.Token); };
             FormClosing += (s, e) => _stop.Cancel();
             FormClosed += (s, e) => {
                 _stop.Cancel();
@@ -156,9 +158,9 @@ namespace ZeroCable
                             if (!camera.IsOpened())
                                 throw new IOException("Webcam inaccessible ou déjà utilisée.");
 
-                            // HD comme dans l'ancienne version : meilleure lecture des QR du téléphone.
-                            camera.Set(VideoCaptureProperties.FrameWidth, 1280);
-                            camera.Set(VideoCaptureProperties.FrameHeight, 720);
+                            // Résolution modérée : suffisante pour lire le QR sans surcharger la webcam.
+                            camera.Set(VideoCaptureProperties.FrameWidth, 640);
+                            camera.Set(VideoCaptureProperties.FrameHeight, 480);
                             camera.Set(VideoCaptureProperties.Fps, 30);
                             camera.Set(VideoCaptureProperties.BufferSize, 1);
 
