@@ -44,7 +44,8 @@ namespace ZeroCable
         };
         static string _configFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZeroCable_IPs.txt");
         static string _deviceRegistryFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZeroCable", "phone_devices.json");
-        static readonly string _webViewSessionFolder = Path.Combine(Path.GetTempPath(), "ZeroCable", "Session_" + Guid.NewGuid().ToString("N"));
+        static readonly string _webViewSessionFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ZeroCable", "WebView2Profile");
+        static readonly string _webViewFallbackFolder = Path.Combine(Path.GetTempPath(), "ZeroCable", "WebView2Profile");
 
         sealed class PhoneDeviceRecord
         {
@@ -425,16 +426,12 @@ namespace ZeroCable
 
         static void CleanupSessionData()
         {
-            // Conserver le jumelage entre les lancements.
-            // Seul le profil WebView temporaire propre à cette session est supprimé.
-            // Les anciennes IP sont des indices historiques, jamais une identité fiable.
-            try
-            {
-                _web?.Dispose();
-                if (Directory.Exists(_webViewSessionFolder))
-                    Directory.Delete(_webViewSessionFolder, true);
-            }
-            catch (Exception ex) { Debug.WriteLine("[CLEANUP] Profil temporaire conservé jusqu'au prochain démarrage : " + ex.Message); }
+            // Conserver le profil WebView2 entre les lancements : cache HTTP,
+            // ressources statiques et données de session accélèrent la réouverture
+            // de la page du téléphone. Ne jamais supprimer ce profil à la fermeture.
+            // Les anciennes IP restent des indices historiques, jamais une identité fiable.
+            try { _web?.Dispose(); }
+            catch (Exception ex) { Debug.WriteLine("[CLEANUP] WebView2 : " + ex.Message); }
         }
 
         static void StopNetworkListeners()
@@ -1343,7 +1340,7 @@ namespace ZeroCable
                     // Certains PC refusent malgré tout LocalAppData (profil Windows redirigé,
                     // droits/antivirus). On essaie alors un dossier temporaire propre à l'utilisateur.
                     // Profil isolé par lancement : aucun cache/cookie de connexion ne persiste entre deux sessions.
-                    string[] webViewDataCandidates = { _webViewSessionFolder };
+                    string[] webViewDataCandidates = { _webViewSessionFolder, _webViewFallbackFolder };
 
                     CoreWebView2Environment env = null;
                     Exception lastWebViewSetupError = null;
