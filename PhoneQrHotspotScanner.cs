@@ -483,43 +483,58 @@ namespace ZeroCable
                 }
             }
 
-            // Détection prioritaire : gateway IPv4 de l'interface Wi-Fi active.
-            // Pas de /ping obligatoire : les anciennes APK n'exposent pas toujours cette route.
-            if (string.IsNullOrWhiteSpace(info.Ip))
+            // Ne jamais faire confiance aveuglément à l'IP du QR : elle peut être
+            // périmée après un redémarrage du hotspot. Tester d'abord la passerelle
+            // du SSID réellement connecté, puis l'ancienne IP QR comme simple repli.
+            string gateway = await GetWifiGatewayForSsidAsync(info.Ssid, cancellationToken).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(gateway) &&
+                await WaitForTcpServerAsync(gateway, info.Port, TimeSpan.FromSeconds(3), cancellationToken).ConfigureAwait(false))
             {
-                string gateway = GetWifiGatewayForSsid(info.Ssid);
-                if (!string.IsNullOrWhiteSpace(gateway) &&
-                    await WaitForTcpServerAsync(gateway, info.Port, TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false))
+                info.Ip = gateway;
+                Debug.WriteLine("[FAST-CONNECT] Serveur trouvé sur la passerelle du hotspot : " + gateway);
+            }
+
+            if (!string.IsNullOrWhiteSpace(info.Ip) &&
+                !string.Equals(info.Ip, gateway, StringComparison.OrdinalIgnoreCase))
+            {
+                string qrIp = info.Ip;
+                if (await WaitForTcpServerAsync(qrIp, info.Port, TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false))
+                    Debug.WriteLine("[FAST-CONNECT] Ancienne adresse QR encore valide : " + qrIp);
+                else
                 {
-                    info.Ip = gateway;
-                    Debug.WriteLine("[FAST-CONNECT] Serveur du téléphone trouvé via gateway : " + gateway);
+                    Debug.WriteLine("[FAST-CONNECT] Adresse QR périmée, recherche du téléphone par DeviceId.");
+                    info.Ip = null;
                 }
             }
 
-            // Fallbacks conservés : beacon avec DeviceId, puis recherche du sous-réseau,
-            // puis seconde écoute UDP pour les téléphones qui démarrent leur serveur tardivement.
+            // Fallbacks : beacon UDP avec DeviceId stable, puis recherche du sous-réseau.
+            // Ces recherches sont lancées aussi lorsque le QR contenait une IP, mais qu'elle
+            // ne répond plus. On ne conserve une adresse que si elle a été retrouvée.
             if (string.IsNullOrWhiteSpace(info.Ip))
             {
-                string discoveredUrl = await Program.FindPhoneByDeviceIdAsync(info.DeviceId, 3).ConfigureAwait(false);
+                string discoveredUrl = await Program.FindPhoneByDeviceIdAsync(info.DeviceId, 4).ConfigureAwait(false);
                 if (string.IsNullOrWhiteSpace(discoveredUrl))
-                    discoveredUrl = await Program.FindPhoneOnCurrentWifiAsync(info.Port, 10).ConfigureAwait(false);
+                    discoveredUrl = await Program.FindPhoneOnCurrentWifiAsync(info.Port, 8).ConfigureAwait(false);
                 if (string.IsNullOrWhiteSpace(discoveredUrl))
-                    discoveredUrl = await Program.FindPhoneByDeviceIdAsync(info.DeviceId, 3).ConfigureAwait(false);
+                    discoveredUrl = await Program.FindPhoneByDeviceIdAsync(info.DeviceId, 4).ConfigureAwait(false);
 
-                if (string.IsNullOrWhiteSpace(discoveredUrl))
-                    throw new TimeoutException("Téléphone introuvable. Vérifiez que le serveur ZeroCable est démarré et que le hotspot est actif.");
+                if (!string.IsNullOrWhiteSpace(discoveredUrl))
+                {
+                    if (!Uri.TryCreate(discoveredUrl, UriKind.Absolute, out Uri discoveredUri) ||
+                        discoveredUri.Scheme != Uri.UriSchemeHttp ||
+                        !IPAddress.TryParse(discoveredUri.Host, out IPAddress discoveredIp) ||
+                        !IsPrivateIPv4(discoveredIp))
+                        throw new InvalidOperationException("Le téléphone a annoncé une adresse IP invalide.");
 
-                if (!Uri.TryCreate(discoveredUrl, UriKind.Absolute, out Uri discoveredUri) ||
-                    discoveredUri.Scheme != Uri.UriSchemeHttp ||
-                    !IPAddress.TryParse(discoveredUri.Host, out IPAddress discoveredIp) ||
-                    !IsPrivateIPv4(discoveredIp))
-                    throw new InvalidOperationException("Le téléphone a annoncé une adresse IP invalide.");
-
-                info.Ip = discoveredIp.ToString();
-                info.Port = discoveredUri.Port;
+                    info.Ip = discoveredIp.ToString();
+                    info.Port = discoveredUri.Port;
+                }
             }
 
-            DateTime deadline = DateTime.UtcNow.AddSeconds(20);
+            if (string.IsNullOrWhiteSpace(info.Ip))
+                throw new TimeoutException("Le QR a été lu, mais le téléphone n'a pas répondu sur le hotspot. Vérifiez que le serveur ZeroCable est démarré.");
+
+            DateTime deadline = DateTime.UtcNow.AddSeconds(8);
             Exception lastError = null;
             while (DateTime.UtcNow < deadline && !cancellationToken.IsCancellationRequested)
             {
@@ -584,10 +599,16 @@ namespace ZeroCable
             throw new TimeoutException("Windows n'a pas réussi à rejoindre le hotspot « " + ssid + " ».");
         }
 
-        private static string GetWifiGatewayForSsid(string expectedSsid)
+        private static async Task<string> GetWifiGatewayForSsidAsync(string expectedSsid, CancellationToken cancellationToken)
         {
             try
             {
+                // Vérifier le SSID avant de lire les passerelles : un autre adaptateur
+                // Wi-Fi actif ne doit jamais fournir l'adresse d'un ancien réseau.
+                string connectedSsid = await GetConnectedSsidAsync(cancellationToken).ConfigureAwait(false);
+                if (!string.Equals(connectedSsid, expectedSsid, StringComparison.OrdinalIgnoreCase))
+                    return null;
+
                 foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
                 {
                     if (ni.NetworkInterfaceType != NetworkInterfaceType.Wireless80211 ||
@@ -601,6 +622,7 @@ namespace ZeroCable
                     }
                 }
             }
+            catch (OperationCanceledException) { throw; }
             catch (Exception ex) { Debug.WriteLine("[FAST-CONNECT] Gateway lookup : " + ex.Message); }
             return null;
         }
