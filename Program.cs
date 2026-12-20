@@ -1201,7 +1201,19 @@ namespace ZeroCable
             // ==========================================
             _form.Load += async (s, e) => {
                 try {
-                    var env = await CoreWebView2Environment.CreateAsync(null, null);
+                    // Ne jamais stocker le profil WebView2 dans le dossier d'installation
+                    // (souvent protégé dans Program Files : erreur 0x80070005 Access denied).
+                    // Le profil doit être dans un emplacement utilisateur accessible en écriture.
+                    string webViewDataRoot = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "ZeroCable",
+                        "WebView2");
+                    Directory.CreateDirectory(webViewDataRoot);
+
+                    var env = await CoreWebView2Environment.CreateAsync(
+                        browserExecutableFolder: null,
+                        userDataFolder: webViewDataRoot,
+                        options: null);
                     await _web.EnsureCoreWebView2Async(env);
 
                     // WebView2 est maintenant prêt : lancer seulement maintenant la découverte
