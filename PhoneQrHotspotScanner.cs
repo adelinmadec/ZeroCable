@@ -244,15 +244,33 @@ namespace ZeroCable
                                 int previewCounter = 0;
                                 while (!cancellationToken.IsCancellationRequested && !IsDisposed)
                                 {
-                                    if (!camera.Read(frame) || frame.Empty())
+                                    // Certains pilotes DirectShow/MSMF conservent une longue file
+                                    // d'images. Read() consomme alors les anciennes images une à une :
+                                    // l'aperçu peut finir avec plusieurs minutes de retard.
+                                    // Grab() vide rapidement les images en attente ; Retrieve() ne
+                                    // décode ensuite que la dernière image capturée.
+                                    if (!camera.Grab())
                                     {
                                         cancellationToken.ThrowIfCancellationRequested();
-                                        Thread.Sleep(30);
+                                        Thread.Sleep(20);
                                         continue;
                                     }
 
-                                    // Détection à 7,5 images/s et aperçu à moins de 4 images/s :
-                                    // réduit fortement la charge sans rendre le scan lent.
+                                    const int maxStaleFramesToDrop = 8;
+                                    for (int dropped = 1; dropped < maxStaleFramesToDrop; dropped++)
+                                    {
+                                        cancellationToken.ThrowIfCancellationRequested();
+                                        if (!camera.Grab()) break;
+                                    }
+
+                                    if (!camera.Retrieve(frame) || frame.Empty())
+                                    {
+                                        cancellationToken.ThrowIfCancellationRequested();
+                                        continue;
+                                    }
+
+                                    // Détection QR sur les images les plus récentes ; aperçu
+                                    // limité pour conserver une faible charge CPU.
                                     int frameIndex = previewCounter++;
                                     if ((frameIndex % 2) == 0)
                                     {
