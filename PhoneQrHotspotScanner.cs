@@ -136,6 +136,41 @@ namespace ZeroCable
             }
         }
 
+        /// <summary>
+        /// Tente une reconnexion silencieuse au dernier téléphone jumelé.
+        /// La caméra n'est jamais ouverte. Le callback doit confirmer le chargement WebView2.
+        /// </summary>
+        internal static async Task<bool> TryAutoConnectAsync(Func<PhoneQrConnection, Task<bool>> connected)
+        {
+            CachedConnection cached = ConnectionCache.Load();
+            PhoneQrConnection connection = ConnectionCache.ToConnection(cached);
+            if (connection == null) return false;
+
+            try
+            {
+                Debug.WriteLine("[AUTO-CACHE] Tentative vers " + connection.Name + " (" + connection.Ssid + ")");
+                using (var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(35)))
+                {
+                    await ConnectToPhoneAsync(connection, cancellation.Token).ConfigureAwait(false);
+                }
+
+                bool pageOpened = connected == null || await connected(connection).ConfigureAwait(false);
+                if (pageOpened)
+                {
+                    ConnectionCache.Save(connection); // conserve la nouvelle IP et le port découverts
+                    Debug.WriteLine("[AUTO-CACHE] Reconnexion réussie : " + connection.Ip + ":" + connection.Port);
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("[AUTO-CACHE] Échec, retour à la découverte normale : " + ex.GetBaseException().Message);
+            }
+
+            return false;
+        }
+
+
         // Appelé dès que ZeroCable a identifié le téléphone et son IP, même si
         // la détection vient du beacon UDP ou du serveur d'enregistrement plutôt que du QR.
         public static void NotifyPhoneDetected(string host, int port)
@@ -277,6 +312,7 @@ namespace ZeroCable
 
                 if (pageOpened)
                 {
+                    ConnectionCache.Save(connection);
                     _status.Text = "Téléphone connecté. Fermeture du scanner…";
                     DialogResult = DialogResult.OK;
                     _stop.Cancel();
