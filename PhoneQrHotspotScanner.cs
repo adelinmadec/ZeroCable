@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -77,11 +78,36 @@ namespace ZeroCable
             };
             _permissionButton = new Button {
                 Dock = DockStyle.Bottom,
-                Height = 36,
-                Text = "Autorisation et paramètres de la webcam",
+                Height = 38,
+                Text = "AUTORISATION ET PARAMÈTRES DE LA WEBCAM",
                 FlatStyle = FlatStyle.Flat,
-                ForeColor = Color.White,
-                BackColor = Color.FromArgb(35, 55, 78)
+                FlatAppearance = { BorderSize = 0, MouseOverBackColor = Color.FromArgb(25, 52, 78), MouseDownBackColor = Color.FromArgb(42, 42, 76) },
+                ForeColor = Color.FromArgb(230, 248, 255),
+                BackColor = Color.FromArgb(13, 27, 48),
+                Font = new Font("Segoe UI Semibold", 9f, FontStyle.Bold),
+                Cursor = Cursors.Hand,
+                UseVisualStyleBackColor = false
+            };
+            _permissionButton.Paint += (sender, args) =>
+            {
+                Graphics g = args.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                Rectangle r = _permissionButton.ClientRectangle;
+                r.Width -= 2;
+                r.Height -= 2;
+                using (var path = new GraphicsPath())
+                using (var pen = new Pen(Color.FromArgb(175, 0, 205, 255), 1.2f))
+                {
+                    int d = 14;
+                    path.AddArc(r.Left, r.Top, d, d, 180, 90);
+                    path.AddArc(r.Right - d, r.Top, d, d, 270, 90);
+                    path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+                    path.AddArc(r.Left, r.Bottom - d, d, d, 90, 90);
+                    path.CloseFigure();
+                    g.DrawPath(pen, path);
+                }
+                using (var accent = new Pen(Color.FromArgb(190, 0, 220, 255), 2f))
+                    g.DrawLine(accent, 14, 10, 14, r.Height - 10);
             };
             _permissionButton.Click += (s, e) => OpenCameraPrivacySettings();
             bottomPanel.Controls.Add(_status);
