@@ -249,7 +249,12 @@ namespace ZeroCable
                                 if (matchingQrDevice) pendingSource = _phoneDiscoverySource;
                             }
 
-                            if (!validToken && !matchingQrDevice)
+                            // Le token du QR PC est temporaire et change à chaque lancement.
+                            // Pour un téléphone déjà jumelé, seule son identité persistante compte.
+                            // Son IP et les paramètres du hotspot peuvent changer à chaque session.
+                            bool matchingKnownDevice = IsKnownPhoneDevice(deviceId);
+
+                            if (!validToken && !matchingQrDevice && !matchingKnownDevice)
                             {
                                 Debug.WriteLine($"[SKIP] Beacon UDP non associé à la session ni au QR depuis {packet.RemoteEndPoint.Address}");
                                 continue;
@@ -418,18 +423,9 @@ namespace ZeroCable
 
         static void CleanupSessionData()
         {
-            // Effacer uniquement les informations de connexion et le profil temporaire.
-            // Les fichiers téléchargés dans Downloads\ZeroCable et les documents de l'utilisateur sont conservés.
-            try { if (File.Exists(_configFile)) File.Delete(_configFile); } catch { }
-            try { if (File.Exists(_deviceRegistryFile)) File.Delete(_deviceRegistryFile); } catch { }
-            try
-            {
-                string registryDirectory = Path.GetDirectoryName(_deviceRegistryFile);
-                if (!string.IsNullOrEmpty(registryDirectory) && Directory.Exists(registryDirectory) &&
-                    !Directory.EnumerateFileSystemEntries(registryDirectory).Any())
-                    Directory.Delete(registryDirectory, false);
-            }
-            catch { }
+            // Conserver le jumelage entre les lancements.
+            // Seul le profil WebView temporaire propre à cette session est supprimé.
+            // Les anciennes IP sont des indices historiques, jamais une identité fiable.
             try
             {
                 _web?.Dispose();
@@ -523,6 +519,28 @@ namespace ZeroCable
                 .Select(x => x.Split(new[] { '=' }, 2))
                 .Where(x => x.Length == 2 && Uri.UnescapeDataString(x[0]) == key)
                 .Select(x => Uri.UnescapeDataString(x[1].Replace("+", " "))).FirstOrDefault();
+        }
+
+        // Vérifie uniquement l'identité persistante du téléphone.
+        // Ne jamais identifier un téléphone par son ancienne IP, son SSID ou son token de session.
+        static bool IsKnownPhoneDevice(string deviceId)
+        {
+            if (string.IsNullOrWhiteSpace(deviceId) || deviceId.Length > 128) return false;
+            try
+            {
+                if (!File.Exists(_deviceRegistryFile)) return false;
+                List<PhoneDeviceRecord> devices =
+                    JsonSerializer.Deserialize<List<PhoneDeviceRecord>>(File.ReadAllText(_deviceRegistryFile))
+                    ?? new List<PhoneDeviceRecord>();
+                return devices.Any(x =>
+                    string.Equals(x.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(x.Signature, deviceId, StringComparison.OrdinalIgnoreCase));
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("Lecture identité téléphone : " + ex.Message);
+                return false;
+            }
         }
 
         // Registre permanent : une identité stable par téléphone et toutes ses adresses IP observées.
@@ -1368,14 +1386,10 @@ namespace ZeroCable
 
                     await _web.EnsureCoreWebView2Async(env);
 
-                    // Réactiver la reconnexion persistante dès chaque lancement.
-                    // L'ancienne version possédait déjà ce moniteur, mais il n'était plus
-                    // démarré : après fermeture/réouverture, les IP mémorisées n'étaient
-                    // donc jamais retestées.
-                    StartKnownPhoneReconnectMonitor();
-
-                    // Garder aussi la découverte réseau complète et toutes les options QR/IP.
-                    // La reconnexion par IP mémorisée est prioritaire dans son moniteur.
+                    // Ne jamais reconnecter aveuglément une ancienne IP : elle peut appartenir
+                    // à un autre appareil. La reconnexion automatique se fait par beacon UDP
+                    // et DeviceId persistant, puis l'IP courante est réapprise.
+                    // La recherche réseau reste disponible en solution de secours.
                     StartAutoDiscovery();
 
                     _web.CoreWebView2.Settings.AreDevToolsEnabled = false;
