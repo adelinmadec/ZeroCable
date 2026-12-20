@@ -294,19 +294,58 @@ namespace ZeroCable
             }
         }
 
-        internal static async Task<string> FindPhoneByDeviceIdAsync(string deviceId, int timeoutSeconds = 12)
+        internal static async Task<string> FindPhoneByDeviceIdAsync(string deviceId, int timeoutSeconds = 30)
         {
             if (string.IsNullOrWhiteSpace(deviceId)) return null;
-            TaskCompletionSource<string> source = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            deviceId = deviceId.Trim();
+
+            // 1) Priorité aux adresses déjà mémorisées pour CE téléphone.
+            // Le beacon UDP peut être perdu ponctuellement alors que le Wi-Fi et
+            // le serveur HTTP du téléphone fonctionnent déjà.
+            try
+            {
+                if (File.Exists(_deviceRegistryFile))
+                {
+                    List<PhoneDeviceRecord> devices =
+                        JsonSerializer.Deserialize<List<PhoneDeviceRecord>>(File.ReadAllText(_deviceRegistryFile))
+                        ?? new List<PhoneDeviceRecord>();
+                    PhoneDeviceRecord known = devices.FirstOrDefault(x =>
+                        string.Equals(x.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase));
+
+                    if (known?.Addresses != null)
+                    {
+                        foreach (string address in known.Addresses.AsEnumerable().Reverse())
+                        {
+                            if (!TryParseServerAddress(address, out string host, out int port)) continue;
+                            if (await Task.Run(() => CheckIp(host, port)).ConfigureAwait(false))
+                            {
+                                Debug.WriteLine($"[QR] Téléphone retrouvé par adresse mémorisée : {host}:{port}");
+                                return $"http://{host}:{port}/";
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("[QR] Lecture des adresses mémorisées : " + ex.Message);
+            }
+
+            // 2) Sinon, attendre le beacon UDP associé au deviceId scanné.
+            TaskCompletionSource<string> source =
+                new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             lock (_phoneDiscoveryLock)
             {
-                _expectedPhoneDeviceId = deviceId.Trim();
+                _expectedPhoneDeviceId = deviceId;
                 _phoneDiscoverySource = source;
             }
 
             try
             {
-                Task completed = await Task.WhenAny(source.Task, Task.Delay(TimeSpan.FromSeconds(timeoutSeconds))).ConfigureAwait(false);
+                Task completed = await Task.WhenAny(
+                    source.Task,
+                    Task.Delay(TimeSpan.FromSeconds(Math.Max(5, timeoutSeconds)))
+                ).ConfigureAwait(false);
                 return completed == source.Task ? await source.Task.ConfigureAwait(false) : null;
             }
             finally
