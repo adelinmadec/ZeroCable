@@ -157,16 +157,21 @@ namespace ZeroCable
 
         private async Task ScanLoopAsync(CancellationToken cancellationToken)
         {
-            // Le QR est d'abord capturé puis la caméra est libérée AVANT
-            // toute connexion Wi-Fi/réseau : la webcam ne reste pas ouverte
-            // pendant que Windows rejoint le hotspot du téléphone.
+            // Une fois le QR décodé, conserver ses données en mémoire jusqu'à la
+            // connexion réussie ou l'annulation explicite. Une panne réseau ne doit
+            // jamais forcer une nouvelle ouverture de la webcam ni perdre le QR.
+            PhoneQrConnection pendingConnection = null;
+            int connectionAttempts = 0;
+
             while (!cancellationToken.IsCancellationRequested && !IsDisposed)
             {
-                PhoneQrConnection connection = null;
+                PhoneQrConnection connection = pendingConnection;
                 try
                 {
-                    SetStatus("Ouverture rapide de la webcam…");
-                    connection = await Task.Run(() =>
+                    if (connection == null)
+                    {
+                        SetStatus("Ouverture rapide de la webcam…");
+                        connection = await Task.Run(() =>
                     {
                         // DirectShow démarre généralement plus vite sur Windows que
                         // le backend automatique. Repli sur MSMF puis backend par défaut.
@@ -228,19 +233,25 @@ namespace ZeroCable
                         }
                     }, cancellationToken).ConfigureAwait(true);
 
-                    if (connection == null || cancellationToken.IsCancellationRequested || IsDisposed)
-                        return;
+                        if (connection == null || cancellationToken.IsCancellationRequested || IsDisposed)
+                            return;
+
+                        // Le QR a été validé : on le garde même si le Wi-Fi ou le
+                        // serveur du téléphone ne répond pas au premier essai.
+                        pendingConnection = connection;
+                        connectionAttempts = 0;
+                        SetStatus("QR récupéré : " + connection.Name + ". Caméra fermée. Connexion au hotspot…");
+                    }
 
                     _connecting = true;
-                    SetStatus("QR lu. Caméra fermée. Connexion au hotspot « " + connection.Ssid + " »…");
+                    connectionAttempts++;
+                    SetStatus("QR conservé. Tentative " + connectionAttempts +
+                        " — connexion à « " + connection.Ssid + " » sans rescanner…");
 
-                    // À ce point, le bloc using de la webcam est déjà terminé.
                     await ConnectToPhoneAsync(connection, cancellationToken).ConfigureAwait(true);
 
                     if (!cancellationToken.IsCancellationRequested && !IsDisposed)
-                    {
                         BeginInvoke(new Action(() => _ = CompleteConnectionAsync(connection)));
-                    }
                     return;
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -252,8 +263,17 @@ namespace ZeroCable
                     if (cancellationToken.IsCancellationRequested || IsDisposed) return;
                     _connecting = false;
                     string detail = ex.GetBaseException()?.Message ?? ex.Message;
-                    SetStatus((connection == null ? "Échec du scan : " : "Connexion impossible : ") +
-                        detail + " | Nouvelle tentative automatique dans 2 secondes…");
+                    if (pendingConnection != null)
+                    {
+                        // Ne pas relancer la webcam : réessayer avec le QR déjà lu.
+                        SetStatus("QR récupéré (" + pendingConnection.Name + "), mais connexion non terminée : " +
+                            detail + " | Nouvelle tentative avec les mêmes données dans 2 secondes. Fermez cette fenêtre pour annuler.");
+                    }
+                    else
+                    {
+                        SetStatus("Lecture du QR impossible : " + detail +
+                            " | Nouvelle tentative de lecture dans 2 secondes…");
+                    }
                     try
                     {
                         await Task.Delay(2000, cancellationToken).ConfigureAwait(true);
@@ -267,41 +287,50 @@ namespace ZeroCable
         {
             if (IsDisposed || _stop.IsCancellationRequested) return;
 
-            try
+            int pageAttempts = 0;
+            while (!IsDisposed && !_stop.IsCancellationRequested)
             {
-                _status.Text = "QR reconnu. Connexion établie, ouverture de ZeroCable…";
-                _status.ForeColor = Color.FromArgb(0, 240, 255);
-
-                bool pageOpened = _connected == null || await _connected(connection);
-                if (IsDisposed) return;
-
-                if (pageOpened)
+                try
                 {
-                    _status.Text = "Téléphone connecté. Fermeture du scanner…";
-                    DialogResult = DialogResult.OK;
-                    _stop.Cancel();
-                    Close();
+                    pageAttempts++;
+                    _status.Text = pageAttempts == 1
+                        ? "Téléphone détecté. Ouverture de la page ZeroCable…"
+                        : "Téléphone détecté. Nouvelle tentative d'ouverture de la page (" + pageAttempts + ")…";
+                    _status.ForeColor = Color.FromArgb(0, 240, 255);
+
+                    bool pageOpened = _connected == null || await _connected(connection);
+                    if (IsDisposed || _stop.IsCancellationRequested) return;
+
+                    if (pageOpened)
+                    {
+                        _status.Text = "Téléphone connecté. Fermeture du scanner…";
+                        DialogResult = DialogResult.OK;
+                        _stop.Cancel();
+                        Close();
+                        return;
+                    }
+
+                    _status.Text = "Le QR et le téléphone sont reconnus, mais la page ne s'ouvre pas encore. " +
+                        "Nouvelle tentative avec les mêmes données dans 2 secondes (sans webcam).";
+                    _status.ForeColor = Color.Orange;
+                }
+                catch (OperationCanceledException) when (_stop.IsCancellationRequested)
+                {
                     return;
                 }
+                catch (Exception ex)
+                {
+                    if (IsDisposed || _stop.IsCancellationRequested) return;
+                    _status.Text = "QR conservé. Erreur lors de l'ouverture de la page : " +
+                        ex.GetBaseException().Message + " | Nouvelle tentative sans rescanner.";
+                    _status.ForeColor = Color.OrangeRed;
+                }
 
-                // Le QR était valide, mais la page n'est pas encore utilisable :
-                // garder la fenêtre ouverte et reprendre le scan au lieu de la bloquer.
-                _connecting = false;
-                _status.Text = "QR lu, mais ZeroCable n'est pas encore accessible. Vous pouvez réessayer le scan.";
-                _status.ForeColor = Color.OrangeRed;
-                await Task.Delay(350);
-                if (!IsDisposed && !_stop.IsCancellationRequested)
-                    await ScanLoopAsync(_stop.Token);
-            }
-            catch (Exception ex)
-            {
-                if (IsDisposed) return;
-                _connecting = false;
-                _status.Text = "Erreur de connexion : " + ex.GetBaseException().Message;
-                _status.ForeColor = Color.OrangeRed;
-                await Task.Delay(350);
-                if (!IsDisposed && !_stop.IsCancellationRequested)
-                    await ScanLoopAsync(_stop.Token);
+                try
+                {
+                    await Task.Delay(2000, _stop.Token);
+                }
+                catch (OperationCanceledException) { return; }
             }
         }
 
