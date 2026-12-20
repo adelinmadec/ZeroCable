@@ -495,7 +495,7 @@ namespace ZeroCable
                 if (string.IsNullOrWhiteSpace(discoveredUrl))
                 {
                     Debug.WriteLine("[QR] Aucun serveur trouvé par scan ; seconde écoute du beacon UDP.");
-                    discoveredUrl = await Program.FindPhoneByDeviceIdAsync(info.DeviceId, 6).ConfigureAwait(false);
+                    discoveredUrl = await Program.FindPhoneByDeviceIdAsync(info.DeviceId, 3).ConfigureAwait(false);
                 }
 
                 if (string.IsNullOrWhiteSpace(discoveredUrl))
