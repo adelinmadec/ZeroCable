@@ -157,7 +157,18 @@ namespace ZeroCable
                 bool pageOpened = connected == null || await connected(connection).ConfigureAwait(false);
                 if (pageOpened)
                 {
-                    ConnectionCache.Save(connection, connection.Ip, connection.Port); // adresse exacte validée par le callback WebView2
+                    // Le callback vient de confirmer LoadPageAndWaitAsync(connection.Ip, connection.Port).
+                    // On persiste donc l'IP effectivement utilisée, pas l'IP potentiellement périmée du QR.
+                    ConnectionCache.Save(new CachedConnection
+                    {
+                        Ssid = connection.Ssid,
+                        Password = connection.Password,
+                        DeviceId = connection.DeviceId,
+                        Signature = connection.Signature,
+                        Port = connection.Port,
+                        Ip = connection.Ip,
+                        Name = connection.Name
+                    });
                     Debug.WriteLine("[AUTO-CACHE] Reconnexion réussie : " + connection.Ip + ":" + connection.Port);
                     return true;
                 }
@@ -312,7 +323,17 @@ namespace ZeroCable
 
                 if (pageOpened)
                 {
-                    ConnectionCache.Save(connection, connection.Ip, connection.Port);
+                    // Sauvegarder après succès WebView2 avec l'adresse réellement ouverte.
+                    ConnectionCache.Save(new CachedConnection
+                    {
+                        Ssid = connection.Ssid,
+                        Password = connection.Password,
+                        DeviceId = connection.DeviceId,
+                        Signature = connection.Signature,
+                        Port = connection.Port,
+                        Ip = connection.Ip,
+                        Name = connection.Name
+                    });
                     _status.Text = "Téléphone connecté. Fermeture du scanner…";
                     DialogResult = DialogResult.OK;
                     _stop.Cancel();
