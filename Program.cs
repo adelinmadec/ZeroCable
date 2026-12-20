@@ -44,6 +44,7 @@ namespace ZeroCable
         };
         static string _configFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZeroCable_IPs.txt");
         static string _deviceRegistryFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZeroCable", "phone_devices.json");
+        static readonly string _webViewSessionFolder = Path.Combine(Path.GetTempPath(), "ZeroCable", "Session_" + Guid.NewGuid().ToString("N"));
 
         sealed class PhoneDeviceRecord
         {
@@ -109,6 +110,7 @@ namespace ZeroCable
             // La découverte démarre après l'initialisation de WebView2 (voir Form.Load).
             // Cela évite de détecter le téléphone puis d'attendre jusqu'à 10 s que le navigateur soit prêt.
             _form.FormClosing += (sender, args) => { try { _logoSweepTimer?.Stop(); _logoSweepTimer?.Dispose(); } catch { } StopNetworkListeners(); };
+            _form.FormClosed += (sender, args) => CleanupSessionData();
             Application.Run(_form);
         }
 
@@ -299,39 +301,8 @@ namespace ZeroCable
             if (string.IsNullOrWhiteSpace(deviceId)) return null;
             deviceId = deviceId.Trim();
 
-            // 1) Priorité aux adresses déjà mémorisées pour CE téléphone.
-            // Le beacon UDP peut être perdu ponctuellement alors que le Wi-Fi et
-            // le serveur HTTP du téléphone fonctionnent déjà.
-            try
-            {
-                if (File.Exists(_deviceRegistryFile))
-                {
-                    List<PhoneDeviceRecord> devices =
-                        JsonSerializer.Deserialize<List<PhoneDeviceRecord>>(File.ReadAllText(_deviceRegistryFile))
-                        ?? new List<PhoneDeviceRecord>();
-                    PhoneDeviceRecord known = devices.FirstOrDefault(x =>
-                        string.Equals(x.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase));
-
-                    if (known?.Addresses != null)
-                    {
-                        foreach (string address in known.Addresses.AsEnumerable().Reverse())
-                        {
-                            if (!TryParseServerAddress(address, out string host, out int port)) continue;
-                            if (await Task.Run(() => CheckIp(host, port)).ConfigureAwait(false))
-                            {
-                                Debug.WriteLine($"[QR] Téléphone retrouvé par adresse mémorisée : {host}:{port}");
-                                return $"http://{host}:{port}/";
-                            }
-                        }
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine("[QR] Lecture des adresses mémorisées : " + ex.Message);
-            }
-
-            // 2) Sinon, attendre le beacon UDP associé au deviceId scanné.
+            // QR : ne jamais réutiliser une ancienne IP. Attendre le beacon UDP
+            // associé à l'identifiant exact du téléphone scanné.
             TaskCompletionSource<string> source =
                 new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             lock (_phoneDiscoveryLock)
@@ -359,6 +330,29 @@ namespace ZeroCable
                     }
                 }
             }
+        }
+
+        static void CleanupSessionData()
+        {
+            // Effacer uniquement les informations de connexion et le profil temporaire.
+            // Les fichiers téléchargés dans Downloads\ZeroCable et les documents de l'utilisateur sont conservés.
+            try { if (File.Exists(_configFile)) File.Delete(_configFile); } catch { }
+            try { if (File.Exists(_deviceRegistryFile)) File.Delete(_deviceRegistryFile); } catch { }
+            try
+            {
+                string registryDirectory = Path.GetDirectoryName(_deviceRegistryFile);
+                if (!string.IsNullOrEmpty(registryDirectory) && Directory.Exists(registryDirectory) &&
+                    !Directory.EnumerateFileSystemEntries(registryDirectory).Any())
+                    Directory.Delete(registryDirectory, false);
+            }
+            catch { }
+            try
+            {
+                _web?.Dispose();
+                if (Directory.Exists(_webViewSessionFolder))
+                    Directory.Delete(_webViewSessionFolder, true);
+            }
+            catch (Exception ex) { Debug.WriteLine("[CLEANUP] Profil temporaire conservé jusqu'au prochain démarrage : " + ex.Message); }
         }
 
         static void StopNetworkListeners()
@@ -634,7 +628,8 @@ namespace ZeroCable
             button.FlatAppearance.MouseDownBackColor = Color.FromArgb(125, accent);
             button.BackColor = Color.FromArgb(13, 30, 53);
             button.ForeColor = Color.FromArgb(232, 250, 255);
-            button.Font = new Font("Segoe UI Semibold", 10.5f, FontStyle.Bold);
+            button.Font = new Font("Segoe UI Semibold", 13f, FontStyle.Bold);
+            button.MinimumSize = new Size(button.MinimumSize.Width, 46);
             button.Cursor = Cursors.Hand;
             button.UseVisualStyleBackColor = false;
             button.Padding = new Padding(10, 4, 10, 4);
@@ -809,6 +804,9 @@ namespace ZeroCable
             };
             StyleNeonButton(_scanPhoneQrBtn, Color.FromArgb(0, 220, 255));
             _scanPhoneQrBtn.Click += (s, e) => {
+                // Le scan QR prend la priorité et interrompt toute recherche en arrière-plan.
+                _isSearching = false;
+                Interlocked.Exchange(ref _connectionClaimed, 0);
                 _scanPhoneQrBtn.Enabled = false;
                 try {
                     PhoneQrHotspotScanner.ShowScanner(_form, async connection => {
@@ -1204,11 +1202,8 @@ namespace ZeroCable
                     // Le profil WebView2 ne doit jamais être créé dans le dossier d'installation.
                     // Certains PC refusent malgré tout LocalAppData (profil Windows redirigé,
                     // droits/antivirus). On essaie alors un dossier temporaire propre à l'utilisateur.
-                    string localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                    string[] webViewDataCandidates = {
-                        Path.Combine(localData, "ZeroCable", "WebView2"),
-                        Path.Combine(Path.GetTempPath(), "ZeroCable", "WebView2")
-                    };
+                    // Profil isolé par lancement : aucun cache/cookie de connexion ne persiste entre deux sessions.
+                    string[] webViewDataCandidates = { _webViewSessionFolder };
 
                     CoreWebView2Environment env = null;
                     Exception lastWebViewSetupError = null;
@@ -1255,8 +1250,8 @@ namespace ZeroCable
 
                     // WebView2 est maintenant prêt : lancer seulement maintenant la découverte
                     // pour que la navigation démarre immédiatement dès que le téléphone répond.
-                    StartAutoDiscovery();
-                    StartKnownPhoneReconnectMonitor();
+                    // Connexion volontaire uniquement : QR prioritaire, IP manuelle ou recherche via le bouton Réessayer.
+                    // Aucune reconnexion automatique sur une ancienne adresse au démarrage.
 
                     _web.CoreWebView2.Settings.AreDevToolsEnabled = false;
                     _web.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
@@ -1847,17 +1842,8 @@ namespace ZeroCable
                         string foundHost = null;
                         int foundPort = 8080;
 
-                        foreach (string entry in LoadKnownIps()) {
-                            if (!_isSearching) break;
-                            if (!TryParseServerAddress(entry, out string host, out int port)) {
-                                host = entry.Trim();
-                                port = 8080;
-                            }
-                            if (!string.IsNullOrWhiteSpace(host) && CheckIp(host, port)) {
-                                foundHost = host; foundPort = port; break;
-                            }
-                        }
-
+                        // Ne pas tester les anciennes IP enregistrées : elles peuvent appartenir
+                        // à un autre appareil. La recherche manuelle utilise uniquement le réseau actif.
                         string[] commonHosts = {
                             "192.168.43.1", "192.168.43.2", "192.168.43.100",
                             "10.0.0.1", "10.0.0.2", "10.0.0.10",
