@@ -452,89 +452,67 @@ namespace ZeroCable
             string currentSsid = await GetConnectedSsidAsync(cancellationToken).ConfigureAwait(false);
             bool alreadyConnected = string.Equals(currentSsid, info.Ssid, StringComparison.OrdinalIgnoreCase);
 
+            // Profil Wi-Fi persistant : ne jamais le supprimer/recréer à chaque scan.
+            // Le nom est dérivé du SSID ; un mot de passe modifié déclenche une tentative
+            // de connexion puis un seul remplacement du profil en cas d'échec.
+            string ssidKey;
+            using (SHA256 sha = SHA256.Create())
+                ssidKey = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(info.Ssid)))
+                    .Replace("-", "").Substring(0, 12);
+            string profileName = "ZeroCable-" + ssidKey;
+
             if (!alreadyConnected)
             {
-                // Profil isolé par SSID pour ne jamais réutiliser l'ancien profil générique.
-                string ssidKey;
-                using (SHA256 sha = SHA256.Create())
-                    ssidKey = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(info.Ssid)))
-                        .Replace("-", "").Substring(0, 12);
-                string profileName = "ZeroCable-" + ssidKey;
-                string xml = BuildWlanProfileXml(profileName, info.Ssid, info.Password);
-                string profilePath = Path.Combine(Path.GetTempPath(), "zerocable-" + Guid.NewGuid().ToString("N") + ".xml");
+                bool profileExists = await WlanProfileExistsAsync(profileName, cancellationToken).ConfigureAwait(false);
+                if (!profileExists)
+                    await InstallWlanProfileAsync(profileName, info, cancellationToken).ConfigureAwait(false);
 
                 try
                 {
-                    await File.WriteAllTextAsync(profilePath, xml, new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
-
-                    // Le profil ZeroCable est réutilisable : supprimer uniquement l'ancien
-                    // profil portant notre nom pour éviter les conflits si le SSID change.
-                    try
-                    {
-                        await RunNetshAsync(new[] { "wlan", "delete", "profile", "name=" + profileName }, cancellationToken).ConfigureAwait(false);
-                    }
-                    catch { /* Le profil n'existait probablement pas encore. */ }
-
-                    await RunNetshAsync(new[] { "wlan", "add", "profile", "filename=" + profilePath, "user=current" }, cancellationToken).ConfigureAwait(false);
                     await RunNetshAsync(new[] { "wlan", "connect", "name=" + profileName, "ssid=" + info.Ssid }, cancellationToken).ConfigureAwait(false);
-
-                    // Attendre que Windows confirme le SSID actif avant la découverte.
-                    bool wifiConnected = false;
-                    DateTime wifiDeadline = DateTime.UtcNow.AddSeconds(25);
-                    while (DateTime.UtcNow < wifiDeadline && !cancellationToken.IsCancellationRequested)
-                    {
-                        string activeSsid = await GetConnectedSsidAsync(cancellationToken).ConfigureAwait(false);
-                        if (string.Equals(activeSsid, info.Ssid, StringComparison.OrdinalIgnoreCase))
-                        {
-                            wifiConnected = true;
-                            break;
-                        }
-                        await Task.Delay(500, cancellationToken).ConfigureAwait(false);
-                    }
-
-                    if (!wifiConnected)
-                        throw new TimeoutException("Windows n'a pas réussi à rejoindre le Wi-Fi « " + info.Ssid + " » en 25 secondes. Vérifiez le mot de passe et le partage de connexion du téléphone.");
+                    await WaitForSsidAsync(info.Ssid, TimeSpan.FromSeconds(20), cancellationToken).ConfigureAwait(false);
                 }
-                finally
+                catch when (profileExists && !cancellationToken.IsCancellationRequested)
                 {
-                    try { if (File.Exists(profilePath)) File.Delete(profilePath); } catch { }
+                    // Le mot de passe du hotspot a pu changer : actualiser une seule fois
+                    // le profil ZeroCable correspondant à ce SSID, puis retenter.
+                    await InstallWlanProfileAsync(profileName, info, cancellationToken, replaceExisting: true).ConfigureAwait(false);
+                    await RunNetshAsync(new[] { "wlan", "connect", "name=" + profileName, "ssid=" + info.Ssid }, cancellationToken).ConfigureAwait(false);
+                    await WaitForSsidAsync(info.Ssid, TimeSpan.FromSeconds(20), cancellationToken).ConfigureAwait(false);
                 }
             }
 
-            // Même si le Wi-Fi était déjà connecté, il faut confirmer que le serveur
-            // ZeroCable du téléphone est joignable avant de fermer la fenêtre de scan.
+            // Détection prioritaire : gateway IPv4 de l'interface Wi-Fi active.
+            // Pas de /ping obligatoire : les anciennes APK n'exposent pas toujours cette route.
             if (string.IsNullOrWhiteSpace(info.Ip))
             {
-                // 1) Méthode prioritaire : beacon UDP avec correspondance exacte du Device ID.
+                string gateway = GetWifiGatewayForSsid(info.Ssid);
+                if (!string.IsNullOrWhiteSpace(gateway) &&
+                    await WaitForTcpServerAsync(gateway, info.Port, TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false))
+                {
+                    info.Ip = gateway;
+                    Debug.WriteLine("[FAST-CONNECT] Serveur du téléphone trouvé via gateway : " + gateway);
+                }
+            }
+
+            // Fallbacks conservés : beacon avec DeviceId, puis recherche du sous-réseau,
+            // puis seconde écoute UDP pour les téléphones qui démarrent leur serveur tardivement.
+            if (string.IsNullOrWhiteSpace(info.Ip))
+            {
                 string discoveredUrl = await Program.FindPhoneByDeviceIdAsync(info.DeviceId, 3).ConfigureAwait(false);
-
-                // 2) Repli compatible avec les anciennes APK et les pare-feu qui bloquent UDP :
-                // le PC vient de rejoindre le hotspot du QR, on scanne donc uniquement le Wi-Fi actif.
                 if (string.IsNullOrWhiteSpace(discoveredUrl))
-                {
-                    Debug.WriteLine("[QR] Beacon UDP absent ; recherche HTTP sur le sous-réseau Wi-Fi actif.");
                     discoveredUrl = await Program.FindPhoneOnCurrentWifiAsync(info.Port, 10).ConfigureAwait(false);
-                }
-
-                // 3) Dernière écoute UDP : laisse le temps au service Android de redémarrer
-                // son beacon après l'activation du hotspot.
                 if (string.IsNullOrWhiteSpace(discoveredUrl))
-                {
-                    Debug.WriteLine("[QR] Aucun serveur trouvé par scan ; seconde écoute du beacon UDP.");
                     discoveredUrl = await Program.FindPhoneByDeviceIdAsync(info.DeviceId, 3).ConfigureAwait(false);
-                }
 
                 if (string.IsNullOrWhiteSpace(discoveredUrl))
-                    throw new TimeoutException("Téléphone introuvable. Le beacon UDP et la recherche du serveur HTTP sur le Wi-Fi n'ont rien détecté. Vérifiez que le serveur ZeroCable est démarré sur le téléphone et que le hotspot est actif.");
+                    throw new TimeoutException("Téléphone introuvable. Vérifiez que le serveur ZeroCable est démarré et que le hotspot est actif.");
 
                 if (!Uri.TryCreate(discoveredUrl, UriKind.Absolute, out Uri discoveredUri) ||
                     discoveredUri.Scheme != Uri.UriSchemeHttp ||
                     !IPAddress.TryParse(discoveredUri.Host, out IPAddress discoveredIp) ||
                     !IsPrivateIPv4(discoveredIp))
-                    throw new InvalidOperationException("Le beacon du téléphone a annoncé une adresse invalide.");
-
-                // Ne pas imposer de route /ping : les anciennes versions du serveur Android
-                // n'exposent pas nécessairement cette route. La page d'accueil reste le test réel.
+                    throw new InvalidOperationException("Le téléphone a annoncé une adresse IP invalide.");
 
                 info.Ip = discoveredIp.ToString();
                 info.Port = discoveredUri.Port;
@@ -562,6 +540,88 @@ namespace ZeroCable
 
             throw new TimeoutException("Le Wi-Fi est connecté, mais le serveur ZeroCable du téléphone ne répond pas. " +
                 (lastError == null ? "" : lastError.Message));
+        }
+
+        private static async Task<bool> WlanProfileExistsAsync(string profileName, CancellationToken cancellationToken)
+        {
+            try
+            {
+                await RunNetshAsync(new[] { "wlan", "show", "profile", "name=" + profileName }, cancellationToken).ConfigureAwait(false);
+                return true;
+            }
+            catch { return false; }
+        }
+
+        private static async Task InstallWlanProfileAsync(string profileName, PhoneQrConnection info,
+            CancellationToken cancellationToken, bool replaceExisting = false)
+        {
+            string profilePath = Path.Combine(Path.GetTempPath(), "zerocable-" + Guid.NewGuid().ToString("N") + ".xml");
+            try
+            {
+                string xml = BuildWlanProfileXml(profileName, info.Ssid, info.Password);
+                await File.WriteAllTextAsync(profilePath, xml, new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
+                if (replaceExisting)
+                {
+                    try { await RunNetshAsync(new[] { "wlan", "delete", "profile", "name=" + profileName }, cancellationToken).ConfigureAwait(false); }
+                    catch { }
+                }
+                await RunNetshAsync(new[] { "wlan", "add", "profile", "filename=" + profilePath, "user=current" }, cancellationToken).ConfigureAwait(false);
+            }
+            finally { try { if (File.Exists(profilePath)) File.Delete(profilePath); } catch { } }
+        }
+
+        private static async Task WaitForSsidAsync(string ssid, TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            DateTime deadline = DateTime.UtcNow + timeout;
+            while (DateTime.UtcNow < deadline && !cancellationToken.IsCancellationRequested)
+            {
+                if (string.Equals(await GetConnectedSsidAsync(cancellationToken).ConfigureAwait(false), ssid, StringComparison.OrdinalIgnoreCase))
+                    return;
+                await Task.Delay(200, cancellationToken).ConfigureAwait(false);
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            throw new TimeoutException("Windows n'a pas réussi à rejoindre le hotspot « " + ssid + " ».");
+        }
+
+        private static string GetWifiGatewayForSsid(string expectedSsid)
+        {
+            try
+            {
+                foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (ni.NetworkInterfaceType != NetworkInterfaceType.Wireless80211 ||
+                        ni.OperationalStatus != OperationalStatus.Up) continue;
+                    var props = ni.GetIPProperties();
+                    foreach (GatewayIPAddressInformation gateway in props.GatewayAddresses)
+                    {
+                        IPAddress ip = gateway.Address;
+                        if (ip.AddressFamily == AddressFamily.InterNetwork && IsPrivateIPv4(ip))
+                            return ip.ToString();
+                    }
+                }
+            }
+            catch (Exception ex) { Debug.WriteLine("[FAST-CONNECT] Gateway lookup : " + ex.Message); }
+            return null;
+        }
+
+        private static async Task<bool> WaitForTcpServerAsync(string host, int port, TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            DateTime deadline = DateTime.UtcNow + timeout;
+            while (DateTime.UtcNow < deadline && !cancellationToken.IsCancellationRequested)
+            {
+                try
+                {
+                    using (var client = new TcpClient())
+                    {
+                        await client.ConnectAsync(host, port).WaitAsync(TimeSpan.FromMilliseconds(350), cancellationToken).ConfigureAwait(false);
+                        return true;
+                    }
+                }
+                catch (Exception ex) when (ex is SocketException || ex is TimeoutException || ex is OperationCanceledException && !cancellationToken.IsCancellationRequested) { }
+                await Task.Delay(200, cancellationToken).ConfigureAwait(false);
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            return false;
         }
 
         /// <summary>
