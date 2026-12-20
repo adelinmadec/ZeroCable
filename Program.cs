@@ -1873,7 +1873,7 @@ namespace ZeroCable
             _knownPhoneReconnectTimer.Tick += async (sender, args) =>
             {
                 if (_form == null || _form.IsDisposed || _phonePageConnected ||
-                    _isSearching || Volatile.Read(ref _connectionClaimed) != 0 ||
+                    Volatile.Read(ref _connectionClaimed) != 0 ||
                     Interlocked.CompareExchange(ref _reconnectCheckRunning, 1, 0) != 0)
                     return;
 
