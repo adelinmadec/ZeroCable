@@ -1248,10 +1248,11 @@ namespace ZeroCable
 
                     await _web.EnsureCoreWebView2Async(env);
 
-                    // WebView2 est maintenant prêt : lancer seulement maintenant la découverte
-                    // pour que la navigation démarre immédiatement dès que le téléphone répond.
-                    // Connexion volontaire uniquement : QR prioritaire, IP manuelle ou recherche via le bouton Réessayer.
-                    // Aucune reconnexion automatique sur une ancienne adresse au démarrage.
+                    // WebView2 est prêt : rétablir la découverte réseau au démarrage,
+                    // comme dans la version précédente qui se connectait rapidement.
+                    // Cette recherche ne consulte PAS les anciennes IP mémorisées.
+                    // Le bouton QR interrompt immédiatement cette recherche et garde la priorité.
+                    StartAutoDiscovery();
 
                     _web.CoreWebView2.Settings.AreDevToolsEnabled = false;
                     _web.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
