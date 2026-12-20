@@ -77,6 +77,8 @@ namespace ZeroCable
         static int _reconnectCheckRunning = 0;
         // Vrai uniquement après le chargement réussi de la page du téléphone.
         static volatile bool _phonePageConnected = false;
+        // Empêche plusieurs sources de découverte de lancer la même navigation.
+        static string _pendingNavigationUrl = "";
         // Jeton de session renouvelé à chaque lancement : le QR d’une ancienne session devient invalide.
         static readonly string _pairingToken = Guid.NewGuid().ToString("N");
         // QR du téléphone : identité attendue pendant la résolution UDP de son IP actuelle.
@@ -1401,6 +1403,7 @@ namespace ZeroCable
                             // On masque les options de jumelage uniquement après
                             // confirmation réelle : la page du téléphone est chargée.
                             _phonePageConnected = true;
+                            _pendingNavigationUrl = "";
                             // Fermer aussi le scanner si la connexion automatique a gagné
                             // la course pendant qu'il était encore ouvert.
                             PhoneQrHotspotScanner.NotifyPhoneDetected(
@@ -1411,6 +1414,7 @@ namespace ZeroCable
                             // L'adresse détectée n'est pas encore validée :
                             // garder QR + saisie manuelle disponibles.
                             _phonePageConnected = false;
+                            _pendingNavigationUrl = "";
                             Interlocked.Exchange(ref _connectionClaimed, 0);
                             _loadingPanel.Visible = true;
                             _web.Visible = false;
@@ -2111,6 +2115,15 @@ namespace ZeroCable
 
             _connectedPort = port;
             _form.BeginInvoke(new Action(() => {
+                string requestedUrl = $"http://{host}:{port}/";
+                // UDP, /register, QR et reconnexion peuvent signaler le même téléphone.
+                // Une seule navigation WebView2 est autorisée pour cette URL à la fois.
+                if (string.Equals(_pendingNavigationUrl, requestedUrl, StringComparison.OrdinalIgnoreCase))
+                    return;
+                if (_phonePageConnected && _web?.Source != null &&
+                    string.Equals(_web.Source.AbsoluteUri, requestedUrl, StringComparison.OrdinalIgnoreCase))
+                    return;
+                _pendingNavigationUrl = requestedUrl;
                 _status.Text = $"Adresse détectée : {host}:{port} — vérification de la connexion…";
                 _status.ForeColor = Color.Orange;
                 // La détection seule ne confirme pas que le téléphone est accessible.
@@ -2127,7 +2140,7 @@ namespace ZeroCable
                 if (_qrFallbackTimer != null) _qrFallbackTimer.Stop();
                 Interlocked.Exchange(ref _connectionClaimed, 1);
 
-                string url = $"http://{host}:{port}/";
+                string url = requestedUrl;
                 _form.Text = "ZeroCable — " + host;
                 try {
                     if (_web != null && _web.CoreWebView2 != null) {
