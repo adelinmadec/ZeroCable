@@ -47,22 +47,22 @@ namespace ZeroCable
             _connected = connected;
             Text = "ZeroCable — Scanner le QR du téléphone";
             // Fenêtre compacte de scan : conserver une petite caméra à l’écran.
-            Width = 540;
-            Height = 500;
-            MinimumSize = new System.Drawing.Size(500, 450);
+            Width = 430;
+            Height = 390;
+            MinimumSize = new System.Drawing.Size(400, 350);
             StartPosition = FormStartPosition.CenterParent;
             BackColor = Color.FromArgb(18, 24, 38);
 
-            // Aperçu compact : l’image reste limitée à 480 × 360.
+            // Aperçu réduit pour limiter le travail de rendu et la mémoire vidéo.
             _previewHost = new Panel { Dock = DockStyle.Fill, BackColor = Color.Black };
             _preview = new PictureBox {
-                Size = new System.Drawing.Size(480, 360),
+                Size = new System.Drawing.Size(360, 270),
                 BackColor = Color.Black,
                 SizeMode = PictureBoxSizeMode.Zoom,
                 Anchor = AnchorStyles.None
             };
             _previewHost.Controls.Add(_preview);
-            _previewHost.Resize += (s, e) => FitPreviewToHost(480, 360);
+            _previewHost.Resize += (s, e) => FitPreviewToHost(360, 270);
             var bottomPanel = new Panel {
                 Dock = DockStyle.Bottom,
                 Height = 104,
@@ -115,7 +115,7 @@ namespace ZeroCable
             bottomPanel.Controls.Add(_permissionButton);
             Controls.Add(_previewHost);
             Controls.Add(bottomPanel);
-            Shown += async (s, e) => { FitPreviewToHost(480, 360); await ScanLoopAsync(_stop.Token); };
+            Shown += async (s, e) => { FitPreviewToHost(360, 270); await ScanLoopAsync(_stop.Token); };
             FormClosing += (s, e) => _stop.Cancel();
             FormClosed += (s, e) => {
                 _stop.Cancel();
@@ -231,10 +231,11 @@ namespace ZeroCable
                             if (!camera.IsOpened())
                                 throw new IOException("Webcam inaccessible ou déjà utilisée.");
 
-                            // Résolution modérée : suffisante pour lire le QR sans surcharger la webcam.
-                            camera.Set(VideoCaptureProperties.FrameWidth, 640);
-                            camera.Set(VideoCaptureProperties.FrameHeight, 480);
-                            camera.Set(VideoCaptureProperties.Fps, 30);
+                            // Capture réduite : moins de charge CPU/GPU sur les PC modestes.
+                            // Le QR reste lisible à 480×360 si le téléphone est placé à bonne distance.
+                            camera.Set(VideoCaptureProperties.FrameWidth, 480);
+                            camera.Set(VideoCaptureProperties.FrameHeight, 360);
+                            camera.Set(VideoCaptureProperties.Fps, 15);
                             camera.Set(VideoCaptureProperties.BufferSize, 1);
 
                             using (var detector = new QRCodeDetector())
@@ -250,24 +251,22 @@ namespace ZeroCable
                                         continue;
                                     }
 
-                                    // Analyser une image sur deux pour garder une détection réactive.
-                                    if ((previewCounter++ % 2) != 0) continue;
-                                    string payload = detector.DetectAndDecode(frame, out Point2f[] points);
-                                    if (Volatile.Read(ref _framePostPending) == 0)
-                                        PostFrame(BitmapConverter.ToBitmap(frame));
-
-                                    if (!string.IsNullOrWhiteSpace(payload))
+                                    // Détection à 7,5 images/s et aperçu à moins de 4 images/s :
+                                    // réduit fortement la charge sans rendre le scan lent.
+                                    int frameIndex = previewCounter++;
+                                    if ((frameIndex % 2) == 0)
                                     {
-                                        if (!TryParsePayload(payload, out PhoneQrConnection parsed, out string error))
+                                        string payload = detector.DetectAndDecode(frame, out Point2f[] points);
+                                        if (!string.IsNullOrWhiteSpace(payload))
                                         {
-                                            SetStatus("QR non reconnu : " + error);
-                                        }
-                                        else
-                                        {
-                                            // Retourner libère immédiatement la caméra.
-                                            return parsed;
+                                            if (!TryParsePayload(payload, out PhoneQrConnection parsed, out string error))
+                                                SetStatus("QR non reconnu : " + error);
+                                            else
+                                                return parsed; // Libère immédiatement la caméra.
                                         }
                                     }
+                                    if ((frameIndex % 4) == 0 && Volatile.Read(ref _framePostPending) == 0)
+                                        PostFrame(BitmapConverter.ToBitmap(frame));
                                 }
                                 return null;
                             }
