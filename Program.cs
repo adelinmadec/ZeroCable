@@ -1943,11 +1943,11 @@ namespace ZeroCable
         {
             try
             {
-                using (var response = _discoveryHttpClient.GetAsync($"http://{host}:{port}/ping").GetAwaiter().GetResult())
+                using (var response = _discoveryHttpClient.GetAsync($"http://{host}:{port}/").GetAwaiter().GetResult())
                 {
-                    if (!response.IsSuccessStatusCode) return false;
-                    string body = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
-                    return string.Equals(body.Trim(), "pong", StringComparison.OrdinalIgnoreCase);
+                    // Vérifier la page d’accueil réelle : compatible avec les anciennes APK
+                    // qui ne possèdent pas nécessairement la route /ping.
+                    return response.IsSuccessStatusCode;
                 }
             }
             catch (OperationCanceledException) { return false; }
