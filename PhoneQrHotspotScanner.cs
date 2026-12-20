@@ -157,16 +157,21 @@ namespace ZeroCable
 
         private async Task ScanLoopAsync(CancellationToken cancellationToken)
         {
-            // Le QR est d'abord capturé puis la caméra est libérée AVANT
-            // toute connexion Wi-Fi/réseau : la webcam ne reste pas ouverte
-            // pendant que Windows rejoint le hotspot du téléphone.
+            // Une fois le QR décodé, conserver ses données en mémoire jusqu'à la
+            // connexion réussie ou l'annulation explicite. Une panne réseau ne doit
+            // jamais forcer une nouvelle ouverture de la webcam ni perdre le QR.
+            PhoneQrConnection pendingConnection = null;
+            int connectionAttempts = 0;
+
             while (!cancellationToken.IsCancellationRequested && !IsDisposed)
             {
-                PhoneQrConnection connection = null;
+                PhoneQrConnection connection = pendingConnection;
                 try
                 {
-                    SetStatus("Ouverture rapide de la webcam…");
-                    connection = await Task.Run(() =>
+                    if (connection == null)
+                    {
+                        SetStatus("Ouverture rapide de la webcam…");
+                        connection = await Task.Run(() =>
                     {
                         // DirectShow démarre généralement plus vite sur Windows que
                         // le backend automatique. Repli sur MSMF puis backend par défaut.
@@ -228,19 +233,25 @@ namespace ZeroCable
                         }
                     }, cancellationToken).ConfigureAwait(true);
 
-                    if (connection == null || cancellationToken.IsCancellationRequested || IsDisposed)
-                        return;
+                        if (connection == null || cancellationToken.IsCancellationRequested || IsDisposed)
+                            return;
+
+                        // Le QR a été validé : on le garde même si le Wi-Fi ou le
+                        // serveur du téléphone ne répond pas au premier essai.
+                        pendingConnection = connection;
+                        connectionAttempts = 0;
+                        SetStatus("QR récupéré : " + connection.Name + ". Caméra fermée. Connexion au hotspot…");
+                    }
 
                     _connecting = true;
-                    SetStatus("QR lu. Caméra fermée. Connexion au hotspot « " + connection.Ssid + " »…");
+                    connectionAttempts++;
+                    SetStatus("QR conservé. Tentative " + connectionAttempts +
+                        " — connexion à « " + connection.Ssid + " » sans rescanner…");
 
-                    // À ce point, le bloc using de la webcam est déjà terminé.
                     await ConnectToPhoneAsync(connection, cancellationToken).ConfigureAwait(true);
 
                     if (!cancellationToken.IsCancellationRequested && !IsDisposed)
-                    {
                         BeginInvoke(new Action(() => _ = CompleteConnectionAsync(connection)));
-                    }
                     return;
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -252,8 +263,17 @@ namespace ZeroCable
                     if (cancellationToken.IsCancellationRequested || IsDisposed) return;
                     _connecting = false;
                     string detail = ex.GetBaseException()?.Message ?? ex.Message;
-                    SetStatus((connection == null ? "Échec du scan : " : "Connexion impossible : ") +
-                        detail + " | Nouvelle tentative automatique dans 2 secondes…");
+                    if (pendingConnection != null)
+                    {
+                        // Ne pas relancer la webcam : réessayer avec le QR déjà lu.
+                        SetStatus("QR récupéré (" + pendingConnection.Name + "), mais connexion non terminée : " +
+                            detail + " | Nouvelle tentative avec les mêmes données dans 2 secondes. Fermez cette fenêtre pour annuler.");
+                    }
+                    else
+                    {
+                        SetStatus("Lecture du QR impossible : " + detail +
+                            " | Nouvelle tentative de lecture dans 2 secondes…");
+                    }
                     try
                     {
                         await Task.Delay(2000, cancellationToken).ConfigureAwait(true);
