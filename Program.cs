@@ -1332,10 +1332,14 @@ namespace ZeroCable
 
                     await _web.EnsureCoreWebView2Async(env);
 
-                    // WebView2 est prêt : rétablir la découverte réseau au démarrage,
-                    // comme dans la version précédente qui se connectait rapidement.
-                    // Cette recherche ne consulte PAS les anciennes IP mémorisées.
-                    // Le bouton QR interrompt immédiatement cette recherche et garde la priorité.
+                    // Réactiver la reconnexion persistante dès chaque lancement.
+                    // L'ancienne version possédait déjà ce moniteur, mais il n'était plus
+                    // démarré : après fermeture/réouverture, les IP mémorisées n'étaient
+                    // donc jamais retestées.
+                    StartKnownPhoneReconnectMonitor();
+
+                    // Garder aussi la découverte réseau complète et toutes les options QR/IP.
+                    // La reconnexion par IP mémorisée est prioritaire dans son moniteur.
                     StartAutoDiscovery();
 
                     _web.CoreWebView2.Settings.AreDevToolsEnabled = false;
@@ -1865,7 +1869,7 @@ namespace ZeroCable
         {
             if (_knownPhoneReconnectTimer != null) return;
 
-            _knownPhoneReconnectTimer = new System.Windows.Forms.Timer { Interval = 7000 };
+            _knownPhoneReconnectTimer = new System.Windows.Forms.Timer { Interval = 1500 };
             _knownPhoneReconnectTimer.Tick += async (sender, args) =>
             {
                 if (_form == null || _form.IsDisposed || _phonePageConnected ||
