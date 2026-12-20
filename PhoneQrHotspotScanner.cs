@@ -512,16 +512,8 @@ namespace ZeroCable
                     !IsPrivateIPv4(discoveredIp))
                     throw new InvalidOperationException("Le beacon du téléphone a annoncé une adresse invalide.");
 
-                // Vérifier que le serveur HTTP répond réellement avant d'ouvrir la page.
-                using (var http = new HttpClient { Timeout = TimeSpan.FromSeconds(3) })
-                using (var response = await http.GetAsync(
-                    new Uri(discoveredUri, "ping"), cancellationToken).ConfigureAwait(false))
-                {
-                    string body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                    if (!response.IsSuccessStatusCode ||
-                        !string.Equals(body.Trim(), "pong", StringComparison.OrdinalIgnoreCase))
-                        throw new HttpRequestException("Le téléphone est détecté, mais son serveur /ping ne répond pas correctement.");
-                }
+                // Ne pas imposer de route /ping : les anciennes versions du serveur Android
+                // n'exposent pas nécessairement cette route. La page d'accueil reste le test réel.
 
                 info.Ip = discoveredIp.ToString();
                 info.Port = discoveredUri.Port;
