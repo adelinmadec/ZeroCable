@@ -29,6 +29,7 @@ namespace ZeroCable
         // Enregistre uniquement un snapshot construit après l'ouverture réussie
         // de WebView2. Ip doit être l'hôte réellement passé à LoadPageAndWaitAsync,
         // jamais l'adresse brute du QR.
+        // Appelé par le scanner uniquement après confirmation de l'ouverture WebView2.
         public static void Save(CachedConnection cached)
         {
             if (cached == null ||
