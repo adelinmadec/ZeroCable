@@ -287,41 +287,50 @@ namespace ZeroCable
         {
             if (IsDisposed || _stop.IsCancellationRequested) return;
 
-            try
+            int pageAttempts = 0;
+            while (!IsDisposed && !_stop.IsCancellationRequested)
             {
-                _status.Text = "QR reconnu. Connexion établie, ouverture de ZeroCable…";
-                _status.ForeColor = Color.FromArgb(0, 240, 255);
-
-                bool pageOpened = _connected == null || await _connected(connection);
-                if (IsDisposed) return;
-
-                if (pageOpened)
+                try
                 {
-                    _status.Text = "Téléphone connecté. Fermeture du scanner…";
-                    DialogResult = DialogResult.OK;
-                    _stop.Cancel();
-                    Close();
+                    pageAttempts++;
+                    _status.Text = pageAttempts == 1
+                        ? "Téléphone détecté. Ouverture de la page ZeroCable…"
+                        : "Téléphone détecté. Nouvelle tentative d'ouverture de la page (" + pageAttempts + ")…";
+                    _status.ForeColor = Color.FromArgb(0, 240, 255);
+
+                    bool pageOpened = _connected == null || await _connected(connection);
+                    if (IsDisposed || _stop.IsCancellationRequested) return;
+
+                    if (pageOpened)
+                    {
+                        _status.Text = "Téléphone connecté. Fermeture du scanner…";
+                        DialogResult = DialogResult.OK;
+                        _stop.Cancel();
+                        Close();
+                        return;
+                    }
+
+                    _status.Text = "Le QR et le téléphone sont reconnus, mais la page ne s'ouvre pas encore. " +
+                        "Nouvelle tentative avec les mêmes données dans 2 secondes (sans webcam).";
+                    _status.ForeColor = Color.Orange;
+                }
+                catch (OperationCanceledException) when (_stop.IsCancellationRequested)
+                {
                     return;
                 }
+                catch (Exception ex)
+                {
+                    if (IsDisposed || _stop.IsCancellationRequested) return;
+                    _status.Text = "QR conservé. Erreur lors de l'ouverture de la page : " +
+                        ex.GetBaseException().Message + " | Nouvelle tentative sans rescanner.";
+                    _status.ForeColor = Color.OrangeRed;
+                }
 
-                // Le QR était valide, mais la page n'est pas encore utilisable :
-                // garder la fenêtre ouverte et reprendre le scan au lieu de la bloquer.
-                _connecting = false;
-                _status.Text = "QR lu, mais ZeroCable n'est pas encore accessible. Vous pouvez réessayer le scan.";
-                _status.ForeColor = Color.OrangeRed;
-                await Task.Delay(350);
-                if (!IsDisposed && !_stop.IsCancellationRequested)
-                    await ScanLoopAsync(_stop.Token);
-            }
-            catch (Exception ex)
-            {
-                if (IsDisposed) return;
-                _connecting = false;
-                _status.Text = "Erreur de connexion : " + ex.GetBaseException().Message;
-                _status.ForeColor = Color.OrangeRed;
-                await Task.Delay(350);
-                if (!IsDisposed && !_stop.IsCancellationRequested)
-                    await ScanLoopAsync(_stop.Token);
+                try
+                {
+                    await Task.Delay(2000, _stop.Token);
+                }
+                catch (OperationCanceledException) { return; }
             }
         }
 
