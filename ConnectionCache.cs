@@ -26,33 +26,31 @@ namespace ZeroCable
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "ZeroCable", "last_connection.json");
 
-        // webViewHost/webViewPort doivent être exactement l'adresse passée à
-        // LoadPageAndWaitAsync (et donc réellement utilisée par WebView2).
-        // Ne jamais enregistrer connection.Ip directement : elle peut encore
-        // provenir du QR ou d'une découverte réseau antérieure.
-        public static void Save(PhoneQrConnection connection, string webViewHost, int webViewPort)
+        // Enregistre uniquement un snapshot construit après l'ouverture réussie
+        // de WebView2. Ip doit être l'hôte réellement passé à LoadPageAndWaitAsync,
+        // jamais l'adresse brute du QR.
+        public static void Save(CachedConnection cached)
         {
-            if (connection == null || string.IsNullOrWhiteSpace(connection.Ssid) ||
-                string.IsNullOrWhiteSpace(connection.DeviceId) ||
-                !System.Net.IPAddress.TryParse(webViewHost, out System.Net.IPAddress parsedIp) ||
+            if (cached == null ||
+                string.IsNullOrWhiteSpace(cached.Ssid) ||
+                string.IsNullOrWhiteSpace(cached.DeviceId) ||
+                !System.Net.IPAddress.TryParse(cached.Ip, out System.Net.IPAddress parsedIp) ||
                 parsedIp.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork ||
-                webViewPort < 1 || webViewPort > 65535) return;
+                cached.Port < 1 || cached.Port > 65535)
+                return;
 
             try
             {
                 string directory = Path.GetDirectoryName(FilePath);
                 if (!Directory.Exists(directory)) Directory.CreateDirectory(directory);
-                var cached = new CachedConnection
-                {
-                    Ssid = connection.Ssid,
-                    Password = connection.Password ?? "",
-                    Ip = parsedIp.ToString(),
-                    DeviceId = connection.DeviceId,
-                    Signature = connection.Signature ?? connection.DeviceId,
-                    Port = connection.Port > 0 && connection.Port <= 65535 ? connection.Port : 8080,
-                    Name = connection.Name ?? "Téléphone",
-                    LastUsed = DateTime.Now
-                };
+
+                cached.Ip = parsedIp.ToString();
+                cached.Password = cached.Password ?? "";
+                cached.Signature = string.IsNullOrWhiteSpace(cached.Signature)
+                    ? cached.DeviceId : cached.Signature;
+                cached.Name = string.IsNullOrWhiteSpace(cached.Name) ? "Téléphone" : cached.Name;
+                cached.LastUsed = DateTime.Now;
+
                 string json = JsonSerializer.Serialize(cached, new JsonSerializerOptions { WriteIndented = true });
                 string temporary = FilePath + ".tmp";
                 File.WriteAllText(temporary, json);
