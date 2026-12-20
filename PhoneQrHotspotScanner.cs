@@ -231,10 +231,6 @@ namespace ZeroCable
                             if (!camera.IsOpened())
                                 throw new IOException("Webcam inaccessible ou déjà utilisée.");
 
-                            // Capture réduite : moins de charge CPU/GPU sur les PC modestes.
-                            // Le QR reste lisible à 480×360 si le téléphone est placé à bonne distance.
-                            camera.Set(VideoCaptureProperties.FrameWidth, 480);
-                            camera.Set(VideoCaptureProperties.FrameHeight, 360);
                             // Revenir au chemin de capture éprouvé des anciennes versions :
                             // Read() fournit une image complète à chaque tour, sans rafale de
                             // Grab() ni clones et tâches parallèles qui saturent le CPU.
