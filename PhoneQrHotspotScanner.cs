@@ -157,7 +157,7 @@ namespace ZeroCable
                 bool pageOpened = connected == null || await connected(connection).ConfigureAwait(false);
                 if (pageOpened)
                 {
-                    ConnectionCache.Save(connection); // conserve la nouvelle IP et le port découverts
+                    ConnectionCache.Save(connection, connection.Ip, connection.Port); // adresse exacte validée par le callback WebView2
                     Debug.WriteLine("[AUTO-CACHE] Reconnexion réussie : " + connection.Ip + ":" + connection.Port);
                     return true;
                 }
@@ -312,7 +312,7 @@ namespace ZeroCable
 
                 if (pageOpened)
                 {
-                    ConnectionCache.Save(connection);
+                    ConnectionCache.Save(connection, connection.Ip, connection.Port);
                     _status.Text = "Téléphone connecté. Fermeture du scanner…";
                     DialogResult = DialogResult.OK;
                     _stop.Cancel();
