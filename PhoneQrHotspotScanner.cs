@@ -493,18 +493,27 @@ namespace ZeroCable
             // ZeroCable du téléphone est joignable avant de fermer la fenêtre de scan.
             if (string.IsNullOrWhiteSpace(info.Ip))
             {
-                // Première découverte : une seule tentative normale.
+                // 1) Méthode prioritaire : beacon UDP avec correspondance exacte du Device ID.
                 string discoveredUrl = await Program.FindPhoneByDeviceIdAsync(info.DeviceId, 6).ConfigureAwait(false);
 
-                // Deuxième tentative UNIQUEMENT si la première n'a rien trouvé.
+                // 2) Repli compatible avec les anciennes APK et les pare-feu qui bloquent UDP :
+                // le PC vient de rejoindre le hotspot du QR, on scanne donc uniquement le Wi-Fi actif.
                 if (string.IsNullOrWhiteSpace(discoveredUrl))
                 {
-                    Debug.WriteLine("[QR] Première découverte échouée ; deuxième tentative pour le même Device ID.");
-                    discoveredUrl = await Program.FindPhoneByDeviceIdAsync(info.DeviceId, 15).ConfigureAwait(false);
+                    Debug.WriteLine("[QR] Beacon UDP absent ; recherche HTTP sur le sous-réseau Wi-Fi actif.");
+                    discoveredUrl = await Program.FindPhoneOnCurrentWifiAsync(info.Port, 15).ConfigureAwait(false);
+                }
+
+                // 3) Dernière écoute UDP : laisse le temps au service Android de redémarrer
+                // son beacon après l'activation du hotspot.
+                if (string.IsNullOrWhiteSpace(discoveredUrl))
+                {
+                    Debug.WriteLine("[QR] Aucun serveur trouvé par scan ; seconde écoute du beacon UDP.");
+                    discoveredUrl = await Program.FindPhoneByDeviceIdAsync(info.DeviceId, 6).ConfigureAwait(false);
                 }
 
                 if (string.IsNullOrWhiteSpace(discoveredUrl))
-                    throw new TimeoutException("Téléphone non détecté après deux tentatives (beacon UDP / device_id). Vérifiez que l'APK diffuse bien son beacon sur le port 8888.");
+                    throw new TimeoutException("Téléphone introuvable. Le beacon UDP et la recherche du serveur HTTP sur le Wi-Fi n'ont rien détecté. Vérifiez que le serveur ZeroCable est démarré sur le téléphone et que le hotspot est actif.");
 
                 if (!Uri.TryCreate(discoveredUrl, UriKind.Absolute, out Uri discoveredUri) ||
                     discoveredUri.Scheme != Uri.UriSchemeHttp ||
