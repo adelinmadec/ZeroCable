@@ -26,10 +26,17 @@ namespace ZeroCable
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "ZeroCable", "last_connection.json");
 
-        public static void Save(PhoneQrConnection connection)
+        // webViewHost/webViewPort doivent être exactement l'adresse passée à
+        // LoadPageAndWaitAsync (et donc réellement utilisée par WebView2).
+        // Ne jamais enregistrer connection.Ip directement : elle peut encore
+        // provenir du QR ou d'une découverte réseau antérieure.
+        public static void Save(PhoneQrConnection connection, string webViewHost, int webViewPort)
         {
             if (connection == null || string.IsNullOrWhiteSpace(connection.Ssid) ||
-                string.IsNullOrWhiteSpace(connection.DeviceId)) return;
+                string.IsNullOrWhiteSpace(connection.DeviceId) ||
+                !System.Net.IPAddress.TryParse(webViewHost, out System.Net.IPAddress parsedIp) ||
+                parsedIp.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork ||
+                webViewPort < 1 || webViewPort > 65535) return;
 
             try
             {
@@ -39,7 +46,7 @@ namespace ZeroCable
                 {
                     Ssid = connection.Ssid,
                     Password = connection.Password ?? "",
-                    Ip = connection.Ip ?? "",
+                    Ip = parsedIp.ToString(),
                     DeviceId = connection.DeviceId,
                     Signature = connection.Signature ?? connection.DeviceId,
                     Port = connection.Port > 0 && connection.Port <= 65535 ? connection.Port : 8080,
