@@ -463,7 +463,7 @@ namespace ZeroCable
                             wifiConnected = true;
                             break;
                         }
-                        await Task.Delay(1000, cancellationToken).ConfigureAwait(false);
+                        await Task.Delay(500, cancellationToken).ConfigureAwait(false);
                     }
 
                     if (!wifiConnected)
@@ -480,14 +480,14 @@ namespace ZeroCable
             if (string.IsNullOrWhiteSpace(info.Ip))
             {
                 // 1) Méthode prioritaire : beacon UDP avec correspondance exacte du Device ID.
-                string discoveredUrl = await Program.FindPhoneByDeviceIdAsync(info.DeviceId, 6).ConfigureAwait(false);
+                string discoveredUrl = await Program.FindPhoneByDeviceIdAsync(info.DeviceId, 3).ConfigureAwait(false);
 
                 // 2) Repli compatible avec les anciennes APK et les pare-feu qui bloquent UDP :
                 // le PC vient de rejoindre le hotspot du QR, on scanne donc uniquement le Wi-Fi actif.
                 if (string.IsNullOrWhiteSpace(discoveredUrl))
                 {
                     Debug.WriteLine("[QR] Beacon UDP absent ; recherche HTTP sur le sous-réseau Wi-Fi actif.");
-                    discoveredUrl = await Program.FindPhoneOnCurrentWifiAsync(info.Port, 15).ConfigureAwait(false);
+                    discoveredUrl = await Program.FindPhoneOnCurrentWifiAsync(info.Port, 10).ConfigureAwait(false);
                 }
 
                 // 3) Dernière écoute UDP : laisse le temps au service Android de redémarrer
