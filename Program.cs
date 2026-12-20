@@ -720,7 +720,7 @@ namespace ZeroCable
                 Height = 600,
                 StartPosition = FormStartPosition.CenterScreen,
                 BackColor = Color.FromArgb(7, 12, 29),
-                MinimumSize = new Size(900, 620),
+                MinimumSize = new Size(480, 420), // Permet l'ancrage Windows à 50 % de l'écran (Win+← / Win+→).
                 WindowState = FormWindowState.Maximized
             };
 
