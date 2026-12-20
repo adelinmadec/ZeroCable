@@ -1201,19 +1201,56 @@ namespace ZeroCable
             // ==========================================
             _form.Load += async (s, e) => {
                 try {
-                    // Ne jamais stocker le profil WebView2 dans le dossier d'installation
-                    // (souvent protégé dans Program Files : erreur 0x80070005 Access denied).
-                    // Le profil doit être dans un emplacement utilisateur accessible en écriture.
-                    string webViewDataRoot = Path.Combine(
-                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                        "ZeroCable",
-                        "WebView2");
-                    Directory.CreateDirectory(webViewDataRoot);
+                    // Le profil WebView2 ne doit jamais être créé dans le dossier d'installation.
+                    // Certains PC refusent malgré tout LocalAppData (profil Windows redirigé,
+                    // droits/antivirus). On essaie alors un dossier temporaire propre à l'utilisateur.
+                    string localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                    string[] webViewDataCandidates = {
+                        Path.Combine(localData, "ZeroCable", "WebView2"),
+                        Path.Combine(Path.GetTempPath(), "ZeroCable", "WebView2")
+                    };
 
-                    var env = await CoreWebView2Environment.CreateAsync(
-                        browserExecutableFolder: null,
-                        userDataFolder: webViewDataRoot,
-                        options: null);
+                    CoreWebView2Environment env = null;
+                    Exception lastWebViewSetupError = null;
+                    foreach (string candidate in webViewDataCandidates)
+                    {
+                        try
+                        {
+                            Directory.CreateDirectory(candidate);
+
+                            // Vérifier les droits d'écriture avant de demander à Chromium
+                            // de créer son profil, afin de pouvoir basculer proprement si besoin.
+                            string writeTest = Path.Combine(candidate, ".zerocable-write-test");
+                            File.WriteAllText(writeTest, "ok");
+                            File.Delete(writeTest);
+
+                            env = await CoreWebView2Environment.CreateAsync(
+                                browserExecutableFolder: null,
+                                userDataFolder: candidate,
+                                options: null);
+                            Debug.WriteLine("[WebView2] Profil utilisateur : " + candidate);
+                            break;
+                        }
+                        catch (UnauthorizedAccessException ex)
+                        {
+                            lastWebViewSetupError = ex;
+                            Debug.WriteLine("[WebView2] Accès refusé au profil " + candidate + " : " + ex.Message);
+                        }
+                        catch (System.Runtime.InteropServices.COMException ex) when (ex.HResult == unchecked((int)0x80070005))
+                        {
+                            lastWebViewSetupError = ex;
+                            Debug.WriteLine("[WebView2] E_ACCESSDENIED pour " + candidate + " : " + ex.Message);
+                        }
+                    }
+
+                    if (env == null)
+                    {
+                        string details = lastWebViewSetupError?.Message ?? "Aucun dossier de profil accessible.";
+                        throw new InvalidOperationException(
+                            "Impossible de créer le profil WebView2 dans LocalAppData ou Temp. " + details,
+                            lastWebViewSetupError);
+                    }
+
                     await _web.EnsureCoreWebView2Async(env);
 
                     // WebView2 est maintenant prêt : lancer seulement maintenant la découverte
