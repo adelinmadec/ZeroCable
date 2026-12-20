@@ -539,79 +539,84 @@ namespace ZeroCable
                 }
             }
 
-            // Ne jamais faire confiance aveuglément à l'IP du QR : elle peut être
-            // périmée après un redémarrage du hotspot. Tester d'abord la passerelle
-            // du SSID réellement connecté, puis l'ancienne IP QR comme simple repli.
+            // PRIORITÉ 1 : l'adresse présente dans le QR. Dès que le hotspot est rejoint,
+            // tester directement cette IP sans interroger d'abord netsh/la passerelle.
+            // Cela évite plusieurs secondes de délai lorsque l'IP QR est déjà correcte.
+            if (!string.IsNullOrWhiteSpace(info.Ip))
+            {
+                if (await TryConnectTcpOnceAsync(info.Ip, info.Port, cancellationToken).ConfigureAwait(false))
+                {
+                    Debug.WriteLine("[FAST-CONNECT] IP du QR joignable : " + info.Ip);
+                    return;
+                }
+
+                Debug.WriteLine("[FAST-CONNECT] IP QR indisponible, recherche de la passerelle.");
+            }
+
+            // PRIORITÉ 2 : passerelle du hotspot, utile si l'IP du QR est absente ou périmée.
             string gateway = await GetWifiGatewayForSsidAsync(info.Ssid, cancellationToken).ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(gateway) &&
-                await WaitForTcpServerAsync(gateway, info.Port, TimeSpan.FromSeconds(3), cancellationToken).ConfigureAwait(false))
+                !string.Equals(gateway, info.Ip, StringComparison.OrdinalIgnoreCase) &&
+                await TryConnectTcpOnceAsync(gateway, info.Port, cancellationToken).ConfigureAwait(false))
             {
                 info.Ip = gateway;
-                Debug.WriteLine("[FAST-CONNECT] Serveur trouvé sur la passerelle du hotspot : " + gateway);
+                Debug.WriteLine("[FAST-CONNECT] Serveur trouvé directement sur la passerelle : " + gateway);
+                return;
             }
 
-            if (!string.IsNullOrWhiteSpace(info.Ip) &&
-                !string.Equals(info.Ip, gateway, StringComparison.OrdinalIgnoreCase))
+            // PRIORITÉ 3 : beacon UDP avec DeviceId, puis scan du sous-réseau uniquement
+            // si les deux adresses directes n'ont pas répondu.
+            string discoveredUrl = null;
+            if (string.IsNullOrWhiteSpace(info.Ip) ||
+                !await TryConnectTcpOnceAsync(info.Ip, info.Port, cancellationToken).ConfigureAwait(false))
             {
-                string qrIp = info.Ip;
-                if (await WaitForTcpServerAsync(qrIp, info.Port, TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false))
-                    Debug.WriteLine("[FAST-CONNECT] Ancienne adresse QR encore valide : " + qrIp);
-                else
-                {
-                    Debug.WriteLine("[FAST-CONNECT] Adresse QR périmée, recherche du téléphone par DeviceId.");
-                    info.Ip = null;
-                }
-            }
-
-            // Fallbacks : beacon UDP avec DeviceId stable, puis recherche du sous-réseau.
-            // Ces recherches sont lancées aussi lorsque le QR contenait une IP, mais qu'elle
-            // ne répond plus. On ne conserve une adresse que si elle a été retrouvée.
-            if (string.IsNullOrWhiteSpace(info.Ip))
-            {
-                string discoveredUrl = await Program.FindPhoneByDeviceIdAsync(info.DeviceId, 4).ConfigureAwait(false);
+                discoveredUrl = await Program.FindPhoneByDeviceIdAsync(info.DeviceId, 4).ConfigureAwait(false);
                 if (string.IsNullOrWhiteSpace(discoveredUrl))
                     discoveredUrl = await Program.FindPhoneOnCurrentWifiAsync(info.Port, 8).ConfigureAwait(false);
                 if (string.IsNullOrWhiteSpace(discoveredUrl))
                     discoveredUrl = await Program.FindPhoneByDeviceIdAsync(info.DeviceId, 4).ConfigureAwait(false);
-
-                if (!string.IsNullOrWhiteSpace(discoveredUrl))
-                {
-                    if (!Uri.TryCreate(discoveredUrl, UriKind.Absolute, out Uri discoveredUri) ||
-                        discoveredUri.Scheme != Uri.UriSchemeHttp ||
-                        !IPAddress.TryParse(discoveredUri.Host, out IPAddress discoveredIp) ||
-                        !IsPrivateIPv4(discoveredIp))
-                        throw new InvalidOperationException("Le téléphone a annoncé une adresse IP invalide.");
-
-                    info.Ip = discoveredIp.ToString();
-                    info.Port = discoveredUri.Port;
-                }
             }
 
-            if (string.IsNullOrWhiteSpace(info.Ip))
-                throw new TimeoutException("Le QR a été lu, mais le téléphone n'a pas répondu sur le hotspot. Vérifiez que le serveur ZeroCable est démarré.");
-
-            DateTime deadline = DateTime.UtcNow.AddSeconds(8);
-            Exception lastError = null;
-            while (DateTime.UtcNow < deadline && !cancellationToken.IsCancellationRequested)
+            if (!string.IsNullOrWhiteSpace(discoveredUrl))
             {
-                try
+                if (!Uri.TryCreate(discoveredUrl, UriKind.Absolute, out Uri discoveredUri) ||
+                    discoveredUri.Scheme != Uri.UriSchemeHttp ||
+                    !IPAddress.TryParse(discoveredUri.Host, out IPAddress discoveredIp) ||
+                    !IsPrivateIPv4(discoveredIp))
+                    throw new InvalidOperationException("Le téléphone a annoncé une adresse IP invalide.");
+
+                info.Ip = discoveredIp.ToString();
+                info.Port = discoveredUri.Port;
+                if (await TryConnectTcpOnceAsync(info.Ip, info.Port, cancellationToken).ConfigureAwait(false))
                 {
-                    using (var client = new TcpClient())
-                    {
-                        await client.ConnectAsync(IPAddress.Parse(info.Ip), info.Port)
-                            .WaitAsync(TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false);
-                        return;
-                    }
+                    Debug.WriteLine("[FAST-CONNECT] Téléphone retrouvé par découverte : " + info.Ip);
+                    return;
                 }
-                catch (Exception ex) when (ex is SocketException || ex is TimeoutException)
-                {
-                    lastError = ex;
-                }
-                await Task.Delay(500, cancellationToken).ConfigureAwait(false);
             }
 
-            throw new TimeoutException("Le Wi-Fi est connecté, mais le serveur ZeroCable du téléphone ne répond pas. " +
-                (lastError == null ? "" : lastError.Message));
+            throw new TimeoutException("Le QR a été lu, mais aucune adresse du téléphone ne répond sur le port " +
+                info.Port + ". Vérifiez que le serveur ZeroCable est démarré.");
+
+        }
+
+        private static async Task<bool> TryConnectTcpOnceAsync(string host, int port, CancellationToken cancellationToken)
+        {
+            if (string.IsNullOrWhiteSpace(host)) return false;
+            try
+            {
+                using (var client = new TcpClient())
+                {
+                    await client.ConnectAsync(host, port)
+                        .WaitAsync(TimeSpan.FromMilliseconds(700), cancellationToken).ConfigureAwait(false);
+                    return true;
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+            catch (Exception ex) when (ex is SocketException || ex is TimeoutException)
+            {
+                Debug.WriteLine("[FAST-CONNECT] " + host + ":" + port + " : " + ex.Message);
+                return false;
+            }
         }
 
         private static async Task<bool> WlanProfileExistsAsync(string profileName, CancellationToken cancellationToken)
