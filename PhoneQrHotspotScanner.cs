@@ -516,6 +516,15 @@ namespace ZeroCable
             if (!OperatingSystem.IsWindows())
                 throw new InvalidOperationException("La connexion automatique au Wi-Fi est disponible sous Windows.");
 
+            // PRIORITÉ ABSOLUE : essayer l'adresse exacte du QR avant netsh
+            // ou tout changement de Wi-Fi. Si elle répond déjà, ouvrir sans attente.
+            if (!string.IsNullOrWhiteSpace(info.Ip) &&
+                await TryConnectTcpOnceAsync(info.Ip, info.Port, cancellationToken).ConfigureAwait(false))
+            {
+                Debug.WriteLine("[FAST-CONNECT] QR IP déjà accessible : " + info.Ip);
+                return;
+            }
+
             // Si Windows est déjà connecté au hotspot indiqué par le QR,
             // ne pas interrompre la connexion ni recréer inutilement le profil.
             string currentSsid = await GetConnectedSsidAsync(cancellationToken).ConfigureAwait(false);
@@ -539,7 +548,18 @@ namespace ZeroCable
                 try
                 {
                     await RunNetshAsync(new[] { "wlan", "connect", "name=" + profileName, "ssid=" + info.Ssid }, cancellationToken).ConfigureAwait(false);
-                    await WaitForSsidAsync(info.Ssid, TimeSpan.FromSeconds(15), cancellationToken).ConfigureAwait(false);
+
+                    // Le port du QR est le meilleur signal de disponibilité :
+                    // ne pas attendre plusieurs interrogations netsh du SSID.
+                    if (!string.IsNullOrWhiteSpace(info.Ip) &&
+                        await WaitForTcpServerAsync(info.Ip, info.Port, TimeSpan.FromSeconds(8), cancellationToken).ConfigureAwait(false))
+                    {
+                        Debug.WriteLine("[FAST-CONNECT] Serveur QR prêt : " + info.Ip + ":" + info.Port);
+                        return;
+                    }
+
+                    // Repli uniquement si l'IP annoncée ne répond pas.
+                    await WaitForSsidAsync(info.Ssid, TimeSpan.FromSeconds(6), cancellationToken).ConfigureAwait(false);
                 }
                 catch when (profileExists && !cancellationToken.IsCancellationRequested)
                 {
@@ -547,7 +567,13 @@ namespace ZeroCable
                     // le profil ZeroCable correspondant à ce SSID, puis retenter.
                     await InstallWlanProfileAsync(profileName, info, cancellationToken, replaceExisting: true).ConfigureAwait(false);
                     await RunNetshAsync(new[] { "wlan", "connect", "name=" + profileName, "ssid=" + info.Ssid }, cancellationToken).ConfigureAwait(false);
-                    await WaitForSsidAsync(info.Ssid, TimeSpan.FromSeconds(15), cancellationToken).ConfigureAwait(false);
+                    if (!string.IsNullOrWhiteSpace(info.Ip) &&
+                        await WaitForTcpServerAsync(info.Ip, info.Port, TimeSpan.FromSeconds(8), cancellationToken).ConfigureAwait(false))
+                    {
+                        Debug.WriteLine("[FAST-CONNECT] Serveur QR prêt après actualisation du profil : " + info.Ip + ":" + info.Port);
+                        return;
+                    }
+                    await WaitForSsidAsync(info.Ssid, TimeSpan.FromSeconds(6), cancellationToken).ConfigureAwait(false);
                 }
             }
 
