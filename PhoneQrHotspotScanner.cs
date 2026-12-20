@@ -492,15 +492,35 @@ namespace ZeroCable
             // ZeroCable du téléphone est joignable avant de fermer la fenêtre de scan.
             if (string.IsNullOrWhiteSpace(info.Ip))
             {
+                // Première découverte : une seule tentative normale.
                 string discoveredUrl = await Program.FindPhoneByDeviceIdAsync(info.DeviceId, 15).ConfigureAwait(false);
+
+                // Deuxième tentative UNIQUEMENT si la première n'a rien trouvé.
                 if (string.IsNullOrWhiteSpace(discoveredUrl))
-                    throw new TimeoutException("Téléphone non détecté sur le réseau (beacon UDP / device_id). Vérifiez que l'APK diffuse bien son beacon sur le port 8888.");
+                {
+                    Debug.WriteLine("[QR] Première découverte échouée ; deuxième tentative pour le même Device ID.");
+                    discoveredUrl = await Program.FindPhoneByDeviceIdAsync(info.DeviceId, 15).ConfigureAwait(false);
+                }
+
+                if (string.IsNullOrWhiteSpace(discoveredUrl))
+                    throw new TimeoutException("Téléphone non détecté après deux tentatives (beacon UDP / device_id). Vérifiez que l'APK diffuse bien son beacon sur le port 8888.");
 
                 if (!Uri.TryCreate(discoveredUrl, UriKind.Absolute, out Uri discoveredUri) ||
                     discoveredUri.Scheme != Uri.UriSchemeHttp ||
                     !IPAddress.TryParse(discoveredUri.Host, out IPAddress discoveredIp) ||
                     !IsPrivateIPv4(discoveredIp))
                     throw new InvalidOperationException("Le beacon du téléphone a annoncé une adresse invalide.");
+
+                // Vérifier que le serveur HTTP répond réellement avant d'ouvrir la page.
+                using (var http = new HttpClient { Timeout = TimeSpan.FromSeconds(3) })
+                using (var response = await http.GetAsync(
+                    new Uri(discoveredUri, "ping"), cancellationToken).ConfigureAwait(false))
+                {
+                    string body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                    if (!response.IsSuccessStatusCode ||
+                        !string.Equals(body.Trim(), "pong", StringComparison.OrdinalIgnoreCase))
+                        throw new HttpRequestException("Le téléphone est détecté, mais son serveur /ping ne répond pas correctement.");
+                }
 
                 info.Ip = discoveredIp.ToString();
                 info.Port = discoveredUri.Port;
