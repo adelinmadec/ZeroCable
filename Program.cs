@@ -1388,11 +1388,8 @@ namespace ZeroCable
 
                     await _web.EnsureCoreWebView2Async(env);
 
-                    // Ne jamais reconnecter aveuglément une ancienne IP : elle peut appartenir
-                    // à un autre appareil. La reconnexion automatique se fait par beacon UDP
-                    // et DeviceId persistant, puis l'IP courante est réapprise.
-                    // La recherche réseau reste disponible en solution de secours.
-                    StartAutoDiscovery();
+                    // La reconnexion mémorisée est tentée en premier, après initialisation
+                    // complète de WebView2. En cas d'échec, la découverte normale prend le relais.
 
                     _web.CoreWebView2.Settings.AreDevToolsEnabled = false;
                     _web.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
@@ -1428,6 +1425,19 @@ namespace ZeroCable
                             _qrPanel.BringToFront();
                         }
                     };
+
+                    bool restored = await PhoneQrHotspotScanner.TryAutoConnectAsync(async connection =>
+                    {
+                        if (_form.IsDisposed) return false;
+                        SaveIpToMemory(connection.Ip, connection.Port);
+                        SavePhoneIdentity(connection.DeviceId, connection.Signature, connection.Name, connection.Ip, connection.Port);
+                        _status.Text = "Reconnexion automatique à " + connection.Name + "…";
+                        _status.ForeColor = Color.FromArgb(0, 240, 255);
+                        return await LoadPageAndWaitAsync(connection.Ip, connection.Port);
+                    });
+
+                    if (!restored && !_form.IsDisposed && !_phonePageConnected)
+                        StartAutoDiscovery();
 
                     // Laisser WebView2 gérer nativement les téléchargements, les fenêtres
                     // et le glisser-déposer sortant, comme un navigateur Chromium normal.
