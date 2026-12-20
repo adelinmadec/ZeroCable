@@ -235,80 +235,54 @@ namespace ZeroCable
                             // Le QR reste lisible à 480×360 si le téléphone est placé à bonne distance.
                             camera.Set(VideoCaptureProperties.FrameWidth, 480);
                             camera.Set(VideoCaptureProperties.FrameHeight, 360);
-                            // 30 FPS rend l'aperçu nettement plus fluide. Le pilote garde
-                            // une file minimale : on ne saute plus 7 images sur 8, ce qui
-                            // limitait artificiellement l'affichage à quelques images/seconde.
+                            // Revenir au chemin de capture éprouvé des anciennes versions :
+                            // Read() fournit une image complète à chaque tour, sans rafale de
+                            // Grab() ni clones et tâches parallèles qui saturent le CPU.
+                            camera.Set(VideoCaptureProperties.FrameWidth, 640);
+                            camera.Set(VideoCaptureProperties.FrameHeight, 480);
                             camera.Set(VideoCaptureProperties.Fps, 30);
                             camera.Set(VideoCaptureProperties.BufferSize, 1);
 
+                            using (var detector = new QRCodeDetector())
                             using (var frame = new Mat())
+                            using (var previewFrame = new Mat())
                             {
                                 int frameIndex = 0;
-                                Task<PhoneQrConnection> qrTask = null;
-
                                 while (!cancellationToken.IsCancellationRequested && !IsDisposed)
                                 {
-                                    if (!camera.Grab())
+                                    if (!camera.Read(frame) || frame.Empty())
                                     {
                                         cancellationToken.ThrowIfCancellationRequested();
-                                        Thread.Sleep(5);
+                                        Thread.Sleep(15);
                                         continue;
                                     }
 
-                                    if (!camera.Retrieve(frame) || frame.Empty())
-                                    {
-                                        cancellationToken.ThrowIfCancellationRequested();
-                                        continue;
-                                    }
+                                    int currentFrame = frameIndex++;
 
-                                    // L'aperçu est actualisé à chaque image capturée.
-                                    // PostFrame n'autorise qu'une image UI en attente.
-                                    if (Volatile.Read(ref _framePostPending) == 0)
-                                        PostFrame(BitmapConverter.ToBitmap(frame));
-
-                                    // La lecture QR est déportée sur une copie de l'image :
-                                    // elle ne bloque plus la capture ni l'animation de l'aperçu.
-                                    // Une seule détection tourne à la fois pour limiter le CPU.
-                                    if (qrTask != null && qrTask.IsCompleted)
+                                    // QR toutes les deux images : environ 15 analyses/s.
+                                    // Le décodage reste dans la boucle de capture, comme dans
+                                    // la version historique stable, sans clones ni tâches.
+                                    if ((currentFrame % 2) == 0)
                                     {
-                                        PhoneQrConnection detected = qrTask.GetAwaiter().GetResult();
-                                        qrTask = null;
-                                        if (detected != null)
-                                            return detected; // Libère immédiatement la caméra.
-                                    }
-
-                                    if (qrTask == null && (frameIndex++ % 3) == 0)
-                                    {
-                                        Mat qrFrame = frame.Clone();
-                                        qrTask = Task.Run(() =>
+                                        string payload = detector.DetectAndDecode(frame, out Point2f[] points);
+                                        if (!string.IsNullOrWhiteSpace(payload))
                                         {
-                                            using (qrFrame)
-                                            using (var detector = new QRCodeDetector())
-                                            {
-                                                string payload = detector.DetectAndDecode(qrFrame, out Point2f[] points);
-                                                if (string.IsNullOrWhiteSpace(payload))
-                                                    return null;
-
-                                                if (!TryParsePayload(payload, out PhoneQrConnection parsed, out string error))
-                                                {
-                                                    SetStatus("QR non reconnu : " + error);
-                                                    return null;
-                                                }
-                                                return parsed;
-                                            }
-                                        });
+                                            if (!TryParsePayload(payload, out PhoneQrConnection parsed, out string error))
+                                                SetStatus("QR non reconnu : " + error);
+                                            else
+                                                return parsed; // Ferme la webcam avant le Wi-Fi.
+                                        }
                                     }
-                                }
 
-                                // Ne pas abandonner une copie d'image ni son traitement en cours.
-                                if (qrTask != null)
-                                {
-                                    try
+                                    // Aperçu réduit à 360x270 et limité à environ 10-15 i/s.
+                                    if ((currentFrame % 2) == 0 &&
+                                        Volatile.Read(ref _framePostPending) == 0)
                                     {
-                                        PhoneQrConnection detected = qrTask.GetAwaiter().GetResult();
-                                        if (detected != null) return detected;
+                                        Cv2.Resize(frame, previewFrame,
+                                            new OpenCvSharp.Size(360, 270), 0, 0,
+                                            InterpolationFlags.Area);
+                                        PostFrame(BitmapConverter.ToBitmap(previewFrame));
                                     }
-                                    catch (OperationCanceledException) { }
                                 }
                                 return null;
                             }
