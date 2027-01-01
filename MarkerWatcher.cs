@@ -43,7 +43,7 @@ namespace ZeroCable
             // Re-read the current volume/mount paths at every launch, not the old drive labels.
             RefreshRoots();
             // Detect disks plugged in later, mount-point changes and volumes that become ready.
-            RefreshTimer.Change(TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(15));
+            RefreshTimer.Change(TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
         }
 
         private static void RefreshRoots()
