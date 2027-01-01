@@ -92,6 +92,8 @@ namespace ZeroCable
         {
             ApplicationConfiguration.Initialize();
             Directory.CreateDirectory(_downloadFolder);
+            // Surveillance Windows des nouveaux marqueurs .zc uniquement (aucun scan initial).
+            MarkerWatcher.Start();
             BuildUI();
             SetupPcQr();
             StartPhoneRegistrationListener();
